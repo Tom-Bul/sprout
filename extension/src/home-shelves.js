@@ -920,10 +920,11 @@
   // found is added then.
   let found = { words: "", items: [], page: null };
   let asking = "";
+  const searchesAll = () => state.search.trim().length >= 2 && !everyoneOn() && !home.archiveOn;
   function beyondPage() {
     const words = state.search.trim().toLowerCase();
     const page = home.mine.items;
-    if (words.length < 2 || everyoneOn() || home.archiveOn || home.mine.total + home.mine.archived <= page.length) return [];
+    if (!searchesAll() || home.mine.total + home.mine.archived <= page.length) return [];
     if ((found.words !== words || found.page !== page) && asking !== words) {
       asking = words;
       BYT_ACCOUNT.send({ type: "library", search: words, limit: 2000, fair: true })
@@ -1042,7 +1043,7 @@
       ),
       h("p", { className: "byt-home-count" }, musicOnly()
           ? `${list.length} song${list.length === 1 ? "" : "s"} and mixes${state.mkind && globalThis.BYT_MUSICKIND ? ` · ${state.mkind === "other" ? "everything else" : BYT_MUSICKIND.nameOf(state.mkind)}` : ""}${state.artist ? ` by ${artistNames.get(state.artist) || state.artist}` : ""}`
-          : `${list.length} of ${home.total} ${everyoneOn() ? "shared" : home.archiveOn ? "archived" : "saved"} videos${state.goal ? ` on ${state.sub || state.goal}` : ""}${timeWords()}`),
+          : `${list.length} of ${searchesAll() ? home.mine.total + home.mine.archived : home.total} ${everyoneOn() ? "shared" : home.archiveOn ? "archived" : "saved"} videos${state.goal ? ` on ${state.sub || state.goal}` : ""}${timeWords()}`),
       list.length
         ? h("div", { className: "byt-home-grid" }, list.slice(0, state.shown).map(card))
         : everyoneOn() && !home.total

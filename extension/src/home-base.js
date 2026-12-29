@@ -331,7 +331,7 @@ const BYT_HOME = {};
         home.mine.total = (answer && answer.total) || home.mine.items.length;
         home.mine.goals = (themes && Array.isArray(themes.themes) ? themes.themes : []).filter((g) => g && g.theme);
         home.mine.archived = (answer && answer.archived) || 0;
-        if (!home.mine.archived && state.filter === "archive") state.filter = "all";
+        if (!home.mine.archived && state.filter === "archive") Object.assign(state, { filter: "all", hideWatched: true });
         await Promise.all([loadShared(force), inArchive() ? loadArchive(true) : null]);
         useSource();
         tidyPick();

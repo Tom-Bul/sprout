@@ -419,7 +419,9 @@
     // Worked out once for this video: Sage's searches coming in later mustn't
     // change the list above them.
     if (!old || old.dataset.id !== here.id) {
-      const mine = [...home.mine.items, ...home.archive.items];
+      // Read at another moment, so a video back from the archive can be in both.
+      const now = new Set(home.mine.items.map((it) => it.id));
+      const mine = [...home.mine.items, ...home.archive.items.filter((it) => !now.has(it.id))];
       const fine = mine.filter(
         (it) => !BYT_LIBRARY.tender(it) && !hiddenByYou(it) && kind(it) !== "junk" && !isMusic(it) && score(it) >= least && !isWatched(it)
       );
