@@ -293,15 +293,15 @@
   }
 
   // Old videos are forgotten, or the library would grow without end (Tom said
-  // yes, 2026-12-26). What you opened or marked, and what scored 6 or more,
-  // always stays. Junk and news go 30 days after YouTube last showed them,
-  // fun and music after 90. Their scores are kept, so junk stays hidden when
+  // yes, 2026-12-26, and picked the times on 2026-12-29). What you opened or marked, and what scored 6 or more,
+  // always stays. Junk and news go 7 days after YouTube last showed them,
+  // fun after 30, music after 90. Their scores are kept, so junk stays hidden when
   // it comes back. Anything else (Learn, Make or Think under 6, or no score
   // yet) goes only when there's no room.
   // items: the joined videos of query(), with marked: true for what you
   // marked in a way the score doesn't show.
   const DAY_MS = 86400000;
-  const FORGET_AFTER = { junk: 30, news: 30, light: 90, music: 90 };
+  const FORGET_AFTER = { junk: 7, news: 7, light: 30, music: 90 };
   const stays = (i) => !!(i.watch || i.marked || (i.verdict && (i.verdict.user || i.verdict.score >= 6)));
   const seenAt = (i) => Math.max(i.lastSeen || 0, i.lastShown || 0);
   function oldVideos(items, now = Date.now()) {
@@ -315,6 +315,25 @@
       return !!after && now - seenAt(i) > after * DAY_MS;
     });
   }
+  // The archive (Tom, 2026-12-29): videos that always stay, but that YouTube
+  // hasn't shown and you haven't opened or marked for 30 days, stop counting
+  // on the page. Nothing is saved about it or deleted: seen, opened or marked
+  // again, a video is back by itself. And only once Sprout was used on 10 days
+  // since, or a long break (or a clock that jumped) would empty the page.
+  const ARCHIVE_AFTER = 30;
+  const ARCHIVE_USED = 10;
+  const touchedAt = (i) => Math.max(seenAt(i), (i.watch && i.watch.lastOpened) || 0, (i.verdict && i.verdict.user && i.verdict.t) || 0);
+  function splitArchive(items, now = Date.now()) {
+    const used = new Set();
+    for (const i of items) if (seenAt(i) && seenAt(i) <= now) used.add(Math.floor(seenAt(i) / DAY_MS));
+    const days = [...used].sort((a, b) => b - a);
+    if (days.length < ARCHIVE_USED) return { current: items, archive: [] };
+    const before = Math.min(now - ARCHIVE_AFTER * DAY_MS, days[ARCHIVE_USED - 1] * DAY_MS);
+    const current = [];
+    const archive = [];
+    for (const i of items) (stays(i) && touchedAt(i) && touchedAt(i) < before ? archive : current).push(i);
+    return { current, archive };
+  }
   // The ones seen longest ago, once there are more than limit that may go.
   function overLimit(items, limit) {
     const loose = items.filter((i) => !stays(i)).sort((a, b) => seenAt(a) - seenAt(b));
@@ -322,7 +341,7 @@
   }
 
   const api = {
-    rankThemes, isGood, tender, stays, oldVideos, overLimit, fits,
+    rankThemes, isGood, tender, stays, oldVideos, splitArchive, overLimit, fits,
     LIB, WATCH, libKey, watchKey, whereFromPath, publicPlace, onChannelPage, seconds, parseViews, parseAge,
     mergeSeen, lastShown, mergeWatch, isWatched, isAbandoned, watchedFraction, query, day,
   };

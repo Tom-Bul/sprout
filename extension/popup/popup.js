@@ -512,7 +512,7 @@ async function showInstall() {
   $("temporary").hidden = !info.temporary;
   if (info.videos) {
     const n = (x) => x.toLocaleString("en");
-    $("libraryInfo").textContent = `${n(info.videos)} ${info.videos === 1 ? "video" : "videos"}. What you opened, marked or that has a 6 or more always stays. Junk and news go after 30 days without being shown, fun and music after 90.${info.forgotten ? ` ${n(info.forgotten)} forgotten so far, their scores stay.` : ""}`;
+    $("libraryInfo").textContent = `${n(info.videos)} ${info.videos === 1 ? "video" : "videos"}. What you opened, marked or that has a 6 or more always stays, and moves to the archive after a month. Junk and news go after 7 days without being shown, fun after 30, music after 90.${info.forgotten ? ` ${n(info.forgotten)} forgotten so far, their scores stay.` : ""}`;
   }
   const last = info.lastBackup ? `Last saved ${ago(info.lastBackup)} to Downloads/better-youtube.` : "";
   if (info.backupFailed) $("backupInfo").textContent = `The last backup didn't work. Click "Back up now" to try again. ${last}`.trim();

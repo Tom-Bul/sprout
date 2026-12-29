@@ -7,7 +7,7 @@
   const {
     ROOT_ID, bootDone, rememberHome, lastHome, PAGE, state, saveState, isMusic, musicOnly,
     hiddenByYou, score, goalsOf, sinceOk, sinceStart, byShown, watchedShare, isWatched, h, load,
-    loadShared, useSource, everyoneOn, cap, sinceSwitch, timeWords, goalStrip, homeView, notJoined,
+    loadShared, inArchive, useSource, everyoneOn, cap, sinceSwitch, timeWords, goalStrip, homeView, notJoined,
     onlyYou, sharing, libraryView, icon, onResults, resultsPage, onWatch, WATCH_BADGE, NEXT_CHIPS,
     watchPage, trailBar,
   } = home;
@@ -69,7 +69,7 @@
       "div",
       { className: "byt-home-top" },
       state.view === "library"
-        ? h("div", { className: "byt-home-hello" }, h("h1", null, musicOnly() ? (everyoneOn() ? "Everyone's music" : "Your music") : everyoneOn() ? "Everyone's library" : "Your library"))
+        ? h("div", { className: "byt-home-hello" }, h("h1", null, musicOnly() ? (everyoneOn() ? "Everyone's music" : "Your music") : everyoneOn() ? "Everyone's library" : inArchive() ? "Your archive" : "Your library"))
         : h("div", { className: "byt-home-hello" }, h("h1", null, greeting()), h("p", null, hello)),
       // Mine / Everyone / Library live in the floating top bar now
       // (islandNav); the library still lets you pick whose library.
@@ -332,6 +332,7 @@
     const grid = browse.querySelector("ytd-rich-grid-renderer");
     if (grid) grid.setAttribute("data-byt-harvest", "");
     const scrollY = window.scrollY;
+    useSource(); // the archive has its own videos and goals
     const fresh = h(
       "div",
       { id: ROOT_ID },

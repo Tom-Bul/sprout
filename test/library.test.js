@@ -156,3 +156,46 @@ test("a channel's page is known by the page the card is in", () => {
   for (const p of ["/@someone", "/channel/UC1/videos", "/c/someone", "/user/someone"]) assert.ok(L.onChannelPage(card(), p), p);
   for (const p of ["/", "/watch", "/results", "/feed/subscriptions"]) assert.ok(!L.onChannelPage(card(), p), p);
 });
+
+test("good videos not come across for 30 days go to the archive, and come back by themselves", () => {
+  const DAY = 86400000;
+  const now = 20000 * DAY + 1000;
+  const ago = (n) => now - n * DAY;
+  // Something was seen on each of the last days: Sprout is in use.
+  const used = (from, to) => Array.from({ length: to - from }, (_, i) => ({ id: `u${from + i}`, lastSeen: ago(from + i), verdict: null }));
+  const good = { kind: "learn", score: 8 };
+  const old = [
+    { id: "old", lastSeen: ago(40), verdict: good },
+    { id: "watched", lastSeen: ago(60), verdict: null, watch: { opens: 1, lastOpened: ago(50) } },
+    { id: "music", lastSeen: ago(40), verdict: { kind: "music", music: true, score: 5 }, watch: { opens: 2, lastOpened: ago(35) } },
+  ];
+  const kept = [
+    { id: "recent", lastSeen: ago(25), verdict: good },
+    { id: "shown", lastSeen: ago(40), lastShown: ago(5), verdict: good },
+    { id: "opened", lastSeen: ago(40), verdict: good, watch: { opens: 1, lastOpened: ago(3) } },
+    { id: "marked", lastSeen: ago(40), verdict: { ...good, user: "up", t: ago(2) } },
+    { id: "fun", lastSeen: ago(40), verdict: { kind: "light", score: 4 } }, // that one is forgotten
+    { id: "clock", lastSeen: ago(-50), verdict: good },
+    { id: "undated", verdict: good },
+  ];
+  // The model looking again isn't you coming across it.
+  old.push({ id: "rescored", lastSeen: ago(40), verdict: { ...good, t: ago(1) } });
+  const ids = (list) => list.map((i) => i.id);
+  const split = L.splitArchive([...used(0, 20), ...old, ...kept], now);
+  assert.deepStrictEqual(ids(split.archive), ids(old));
+  assert.strictEqual(split.current.length, 20 + kept.length);
+  // Back after a long break: not before 10 days of use.
+  assert.deepStrictEqual(L.splitArchive([...used(0, 5), ...old], now).archive, []);
+  const before = Array.from({ length: 60 }, (_, i) => ({ id: `b${i}`, lastSeen: ago(200 + i), verdict: good }));
+  assert.ok(!ids(L.splitArchive([...used(0, 5), ...before], now).archive).includes("b0"));
+  assert.strictEqual(L.splitArchive([...used(0, 10), ...before], now).archive.length, 60);
+});
+
+test("junk and news are forgotten after a week, fun after 30 days, music after 90, good ones never", () => {
+  const DAY = 86400000;
+  const now = 20000 * DAY;
+  const kinds = { junk: { kind: "junk", score: 1 }, news: { kind: "news", score: 4 }, light: { kind: "light", score: 4 }, music: { kind: "music", music: true, score: 5 }, learn: { kind: "learn", score: 7 } };
+  const items = [1, 2, 3, 6, 8, 29, 31, 89, 91].flatMap((n) => Object.entries(kinds).map(([k, verdict]) => ({ id: k + n, lastSeen: now - n * DAY, verdict })));
+  const gone = L.oldVideos(items, now).map((i) => i.id);
+  assert.deepStrictEqual(gone.sort(), ["junk8", "junk29", "junk31", "junk89", "junk91", "news8", "news29", "news31", "news89", "news91", "light31", "light89", "light91", "music91"].sort());
+});

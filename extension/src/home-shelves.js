@@ -923,7 +923,7 @@
   function beyondPage() {
     const words = state.search.trim().toLowerCase();
     const page = home.mine.items;
-    if (words.length < 2 || everyoneOn() || home.mine.total <= page.length) return [];
+    if (words.length < 2 || everyoneOn() || home.archiveOn || home.mine.total + home.mine.archived <= page.length) return [];
     if ((found.words !== words || found.page !== page) && asking !== words) {
       asking = words;
       BYT_ACCOUNT.send({ type: "library", search: words, limit: 2000, fair: true })
@@ -971,7 +971,7 @@
 
   function libraryView() {
     const list = filtered();
-    const chips = FILTERS.filter((f) => !musicOnly() || f.key === "all" || f.key === "liked");
+    const chips = FILTERS.filter((f) => (f.key === "archive" ? home.mine.archived && !everyoneOn() : !musicOnly() || f.key === "all" || f.key === "liked"));
     const extra = SHELF_FILTERS.find((f) => f.key === state.filter && (f.key === "goals" ? !musicOnly() && !state.goal && home.goals.length : musicOnly()));
     if (extra) chips.splice(1, 0, extra);
     const chipOn = chips.some((f) => f.key === state.filter) ? state.filter : "all";
@@ -980,10 +980,17 @@
       saveState();
       home.renderTop();
     };
+    // Most of the archive is what you watched, so that isn't left out there.
+    const pickChip = async (key) => {
+      if (key === state.filter) return;
+      if (key === "archive") await home.loadArchive();
+      const crosses = key === "archive" || home.archiveOn;
+      update({ filter: key, ...(crosses ? { hideWatched: key !== "archive", ...(key === "archive" ? { since: "any" } : {}) } : {}) });
+    };
     const search = h("input", {
       type: "search",
       className: "byt-home-search",
-      placeholder: everyoneOn() ? "Search everyone's videos" : "Search your library",
+      placeholder: everyoneOn() ? "Search everyone's videos" : home.archiveOn ? "Search your archive" : "Search your library",
       value: state.search,
       oninput: (e) => {
         state.search = e.target.value;
@@ -1007,7 +1014,8 @@
             {
               type: "button",
               className: `byt-home-chip${chipOn === f.key ? " on" : ""}`,
-              onclick: () => update({ filter: f.key }),
+              title: f.key === "archive" ? "Good videos you haven't come across for a month. They don't count on your page, and come back when you see or open them again." : "",
+              onclick: () => pickChip(f.key),
             },
             f.icon && BYT_UI.iconChip ? BYT_UI.iconChip(f.icon) : null,
             f.label
@@ -1034,7 +1042,7 @@
       ),
       h("p", { className: "byt-home-count" }, musicOnly()
           ? `${list.length} song${list.length === 1 ? "" : "s"} and mixes${state.mkind && globalThis.BYT_MUSICKIND ? ` · ${state.mkind === "other" ? "everything else" : BYT_MUSICKIND.nameOf(state.mkind)}` : ""}${state.artist ? ` by ${artistNames.get(state.artist) || state.artist}` : ""}`
-          : `${list.length} of ${home.total} ${everyoneOn() ? "shared" : "saved"} videos${state.goal ? ` on ${state.sub || state.goal}` : ""}${timeWords()}`),
+          : `${list.length} of ${home.total} ${everyoneOn() ? "shared" : home.archiveOn ? "archived" : "saved"} videos${state.goal ? ` on ${state.sub || state.goal}` : ""}${timeWords()}`),
       list.length
         ? h("div", { className: "byt-home-grid" }, list.slice(0, state.shown).map(card))
         : everyoneOn() && !home.total

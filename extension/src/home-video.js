@@ -408,15 +408,22 @@
     }
     const after = document.querySelector("ytd-watch-flexy #secondary yt-related-chip-cloud-renderer") || document.getElementById(NEXT_CHIPS);
     if (!after) return;
+    // The archive helps here too: a good video on this may be an old one.
+    if (home.mine.archived && !home.archive.at && !deeper.asked) {
+      deeper.asked = true;
+      home.loadArchive().finally(nextDeeper);
+      return;
+    }
     const light = BYT_DEEPER.isLight(here.verdict);
     const least = Math.max(6, light ? score(here) + 1 : 0);
     // Worked out once for this video: Sage's searches coming in later mustn't
     // change the list above them.
     if (!old || old.dataset.id !== here.id) {
-      const fine = home.mine.items.filter(
+      const mine = [...home.mine.items, ...home.archive.items];
+      const fine = mine.filter(
         (it) => !BYT_LIBRARY.tender(it) && !hiddenByYou(it) && kind(it) !== "junk" && !isMusic(it) && score(it) >= least && !isWatched(it)
       );
-      deeper.found = BYT_DEEPER.matches(here, fine, home.mine.items);
+      deeper.found = BYT_DEEPER.matches(here, fine, mine);
     }
     const found = deeper.found;
     const same = light && found.length ? found[0].same : null;

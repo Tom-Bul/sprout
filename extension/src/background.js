@@ -257,8 +257,8 @@ function rememberPage(id, page) {
 // it (+2) or liked it (+2), so what you actually choose outweighs what
 // YouTube happens to show. Every theme is kept and returned.
 async function themes() {
-  const items = await libraryItems();
-  if (!libCache.themes || !libCache.live) libCache.themes = L.rankThemes(items);
+  const { current } = await librarySplit();
+  if (!libCache.themes || !libCache.live) libCache.themes = L.rankThemes(current);
   return { themes: libCache.themes };
 }
 
@@ -268,7 +268,7 @@ async function themes() {
 // every new score took most of the time with thousands of videos.
 const MUSIC_KIND = "mk:"; // mk:<id>: the kind of music Scout named (see nameMusic)
 const LIBRARY_PARTS = { rec: L.LIB, watch: L.WATCH, named: MUSIC_KIND, verdict: `s${SCORE_VERSION}:` };
-const libCache = { parts: null, made: new Map(), items: null, themes: null, live: false };
+const libCache = { parts: null, made: new Map(), items: null, split: null, themes: null, live: false };
 function libraryChanged(key, value) {
   for (const [part, prefix] of Object.entries(LIBRARY_PARTS)) {
     if (!key.startsWith(prefix)) continue;
@@ -314,8 +314,19 @@ async function libraryItems() {
   }
   return libCache.items;
 }
+// The videos the page counts, and the archive (L.splitArchive). Worked out
+// again when a video changed, and at least every hour.
+async function librarySplit() {
+  const items = await libraryItems();
+  const had = libCache.split;
+  if (had && had.items === items && Date.now() - had.at < 3600000) return had;
+  libCache.themes = null;
+  return (libCache.split = { items, at: Date.now(), ...L.splitArchive(items) });
+}
+// opts.part: "current" or "archive"; without it, both.
 async function library(opts = {}) {
-  return L.query([...(await libraryItems())], opts);
+  const split = await librarySplit();
+  return { ...L.query([...(split[opts.part] || split.items)], opts), archived: split.archive.length };
 }
 
 const whereFrom = (url) => {

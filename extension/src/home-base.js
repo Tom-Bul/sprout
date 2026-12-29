@@ -76,6 +76,7 @@ const BYT_HOME = {};
     { key: "light", label: "Fun", icon: "light" },
     { key: "music", label: "Music", icon: "music" },
     { key: "liked", label: "Rated up" },
+    { key: "archive", label: "Archive" }, // only when there is one
   ];
   const LENGTHS = [
     { key: "any", label: "Any length", test: () => true },
@@ -127,7 +128,10 @@ const BYT_HOME = {};
   home.allSubs = false; // "More" opened on a goal's themes
   // Mine / Everyone: your own library, or the shared list (share.js).
   // The page renders `items` and `goals`; the two sources are swapped in.
-  home.mine = { items: [], goals: [], total: 0 };
+  home.mine = { items: [], goals: [], total: 0, archived: 0 };
+  // Good videos not seen, opened or marked for long (library.js splitArchive).
+  // They don't count on the page: read once you look in the archive.
+  home.archive = { items: [], goals: [], total: 0, at: 0 };
   home.everyone = { items: [], goals: [], people: 0, error: null, at: 0 };
   home.shareOk = false; // the shared list exists (shareStatus.available)
   home.loadedAt = 0;
@@ -319,19 +323,18 @@ const BYT_HOME = {};
     if (loading) return loading;
     if (!force && Date.now() - home.loadedAt < 30000) return;
     loading = Promise.all([
-      BYT_ACCOUNT.send({ type: "library", limit: 5000, fair: true }),
+      BYT_ACCOUNT.send({ type: "library", part: "current", limit: 5000, fair: true }),
       BYT_ACCOUNT.send({ type: "themes" }).catch(() => null),
     ])
       .then(async ([answer, themes]) => {
         home.mine.items = (answer && (answer.items || answer.videos)) || [];
         home.mine.total = (answer && answer.total) || home.mine.items.length;
         home.mine.goals = (themes && Array.isArray(themes.themes) ? themes.themes : []).filter((g) => g && g.theme);
-        await loadShared(force);
+        home.mine.archived = (answer && answer.archived) || 0;
+        if (!home.mine.archived && state.filter === "archive") state.filter = "all";
+        await Promise.all([loadShared(force), inArchive() ? loadArchive(true) : null]);
         useSource();
-        if (state.goal && !home.goals.some((g) => g.theme === state.goal)) Object.assign(state, { goal: "", sub: "" });
-        // The same for an artist: picked in another account, in this tab.
-        if (state.artist && !home.items.some((it) => isMusic(it) && artistKey(it) === state.artist)) state.artist = "";
-        if (state.mkind && !home.items.some((it) => isMusic(it) && mkOf(it) === state.mkind)) state.mkind = "";
+        tidyPick();
         home.loadedAt = Date.now();
       })
       .catch(() => {
@@ -341,6 +344,21 @@ const BYT_HOME = {};
         loading = null;
       });
     return loading;
+  }
+
+  // A goal that isn't there: nothing is picked. The same for an artist picked
+  // in another account, in this tab.
+  function tidyPick() {
+    if (state.goal && !home.goals.some((g) => g.theme === state.goal)) Object.assign(state, { goal: "", sub: "" });
+    if (state.artist && !home.items.some((it) => isMusic(it) && artistKey(it) === state.artist)) state.artist = "";
+    if (state.mkind && !home.items.some((it) => isMusic(it) && mkOf(it) === state.mkind)) state.mkind = "";
+  }
+  const inArchive = () => state.view === "library" && state.filter === "archive" && !everyoneOn();
+  async function loadArchive(force) {
+    if (!home.mine.archived || (!force && Date.now() - home.archive.at < 30000)) return;
+    const answer = await BYT_ACCOUNT.send({ type: "library", part: "archive", limit: 5000, fair: true }).catch(() => null);
+    if (!answer || !answer.items) return;
+    home.archive = { items: answer.items, total: answer.total, goals: BYT_LIBRARY.rankThemes(answer.items), at: Date.now() };
   }
 
   // The shared list, when there is one. Fails quietly: the switch just
@@ -379,10 +397,13 @@ const BYT_HOME = {};
     return [...map.values()].map((g) => ({ theme: g.theme, videos: g.videos, sub: [...g.subs].map(([theme, videos]) => ({ theme, videos })) }));
   }
   function useSource() {
-    const from = home.shareOk && state.source === "everyone" ? home.everyone : home.mine;
+    const from = everyoneOn() ? home.everyone : inArchive() ? home.archive : home.mine;
+    const crossed = (from === home.archive) !== !!home.archiveOn;
+    home.archiveOn = from === home.archive;
     home.items = from.items;
     home.goals = from.goals;
-    home.total = from === home.mine ? home.mine.total : from.items.length;
+    home.total = from === home.everyone ? from.items.length : from.total;
+    if (crossed && home.loadedAt) tidyPick();
   }
   const everyoneOn = () => home.shareOk && state.source === "everyone";
 
@@ -405,6 +426,6 @@ const BYT_HOME = {};
     SHELF_FILTERS, PAGE, goalColor, state, saveState, isMusic, musicOk, musicOnly, artistOf,
     artistKey, artistNames, mkOf, hiddenByYou, kind, score, themesOf, goalsOf, subOf, byCount,
     SINCE, agoText, sinceOk, sinceStart, byShown, inTime, onPick, onHomeView, viewTest, goalCounts,
-    seconds, watchedShare, isWatched, h, load, loadShared, useSource, everyoneOn, icon,
+    seconds, watchedShare, isWatched, h, load, loadShared, loadArchive, inArchive, useSource, everyoneOn, icon,
   });
 })(BYT_HOME);

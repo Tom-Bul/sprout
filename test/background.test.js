@@ -943,11 +943,11 @@ function agedLibrary() {
     Object.assign(local, more);
   };
   for (const d of [1, 2, 3]) put(`new${d}`, d, { kind: "junk", quality: "low", score: 1 });
-  put("junk", 31, { kind: "junk", quality: "low", score: 1 }, { "go:junk": ["x"], "mk:junk": { kind: "jazz" } });
-  put("junk29", 29, { kind: "junk", quality: "low", score: 1 });
-  put("news", 31, { kind: "news", quality: "mid", score: 4 });
-  put("fun89", 89, { kind: "light", quality: "mid", score: 4 });
-  put("fun", 91, { kind: "light", quality: "mid", score: 4 });
+  put("junk", 8, { kind: "junk", quality: "low", score: 1 }, { "go:junk": ["x"], "mk:junk": { kind: "jazz" } });
+  put("junk6", 6, { kind: "junk", quality: "low", score: 1 });
+  put("news", 8, { kind: "news", quality: "mid", score: 4 });
+  put("fun29", 29, { kind: "light", quality: "mid", score: 4 });
+  put("fun", 31, { kind: "light", quality: "mid", score: 4 });
   put("song", 91, { kind: "music", music: true, score: 5 });
   put("lofi", 91, null); // music by its title: never has a saved score
   local["lib:lofi"].title = "lofi hip hop mix - beats to relax/study to";
