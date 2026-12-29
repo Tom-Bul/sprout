@@ -318,10 +318,10 @@
   // The archive (Tom, 2026-12-29): videos that always stay, but that YouTube
   // hasn't shown and you haven't opened or marked for 30 days, stop counting
   // on the page. Nothing is saved about it or deleted: seen, opened or marked
-  // again, a video is back by itself. And only once Sprout was used on 10 days
+  // again, a video is back by itself. And only once Sprout was used on 15 days
   // since, or a long break (or a clock that jumped) would empty the page.
   const ARCHIVE_AFTER = 30;
-  const ARCHIVE_USED = 10;
+  const ARCHIVE_USED = 15;
   const touchedAt = (i) => Math.max(seenAt(i), (i.watch && i.watch.lastOpened) || 0, (i.verdict && i.verdict.user && i.verdict.t) || 0);
   function splitArchive(items, now = Date.now()) {
     const used = new Set();

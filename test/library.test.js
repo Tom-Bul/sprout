@@ -184,11 +184,11 @@ test("good videos not come across for 30 days go to the archive, and come back b
   const split = L.splitArchive([...used(0, 20), ...old, ...kept], now);
   assert.deepStrictEqual(ids(split.archive), ids(old));
   assert.strictEqual(split.current.length, 20 + kept.length);
-  // Back after a long break: not before 10 days of use.
+  // Back after a long break: not before 15 days of use.
   assert.deepStrictEqual(L.splitArchive([...used(0, 5), ...old], now).archive, []);
   const before = Array.from({ length: 60 }, (_, i) => ({ id: `b${i}`, lastSeen: ago(200 + i), verdict: good }));
   assert.ok(!ids(L.splitArchive([...used(0, 5), ...before], now).archive).includes("b0"));
-  assert.strictEqual(L.splitArchive([...used(0, 10), ...before], now).archive.length, 60);
+  assert.strictEqual(L.splitArchive([...used(0, 15), ...before], now).archive.length, 60);
 });
 
 test("junk and news are forgotten after a week, fun after 30 days, music after 90, good ones never", () => {
