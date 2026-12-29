@@ -273,13 +273,12 @@ html.byt-show-scores [data-byt-verdict] > .byt-badge {
   animation: byt-pop 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 /* YouTube's own tag in the picture's top-left corner ("New", "Live"…):
-   the badge steps down below it instead of covering it (Tester, 2026-12-23).
-   YouTube's whole class name, not a part of one: see the speed note in
-   home.css. The card passes the height down to its badge: written
-   ":has(...) > .byt-badge", the rule made every badge on the page restyle
-   whenever YouTube changed anything (2026-12-25). */
-html.byt-show-scores [data-byt-verdict]:has(.ytThumbnailOverlayBadgeViewModelTopStart badge-shape) {
-  --byt-badge-top: 30px;
+   the score pill keeps its usual place and YouTube's tag steps down below
+   it (Tom, 2026-12-29: the pill dropping under "New" looked wrong; before,
+   the pill stepped down, Tester 2026-12-23). Moved, not hidden, so the tag
+   still shows. Whole class names only: see the speed note in home.css. */
+html.byt-show-scores [data-byt-verdict] .ytThumbnailOverlayBadgeViewModelTopStart {
+  transform: translateY(26px);
 }
 /* ---------- Motion ----------
    One soft spring for everything you click (the music switch's feel):
