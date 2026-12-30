@@ -54,6 +54,7 @@ test("the totals hold numbers only, no titles", () => {
   assert.deepStrictEqual([t.videos, t.text, t.ad, t.link, t.empty, t.lists, t.fromZero, t.named, t.sections, t.listAt], [4, 2, 0, 1, 1, 1, 1, 1, 3, 0]);
   assert.ok(!/secret/i.test(JSON.stringify(t)));
   assert.strictEqual(D.totals([]).length, null);
+  assert.strictEqual(D.totals([{ n: 3 }, { n: 4, sections: "x" }, "x"]).lists, 0); // damaged
 });
 
 test("a strange description doesn't hold the check up", () => {

@@ -71,7 +71,7 @@
   const middle = (xs) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : null);
   // The totals for the log page. No titles: the log file may be passed on.
   function totals(notes) {
-    const lists = notes.filter((d) => d.n);
+    const lists = notes.filter((d) => d.n && Array.isArray(d.sections)); // a damaged note mustn't stop the log page
     const count = (open) => notes.filter((d) => d.open === open).length;
     return {
       videos: notes.length,
