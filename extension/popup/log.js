@@ -172,6 +172,29 @@ function details(e) {
   return "";
 }
 
+function renderDescriptions() {
+  const { all, good } = current.descriptions || {};
+  $("descriptions").hidden = !(all && all.videos);
+  if (!all || !all.videos) return;
+  const share = (d, n, of = d.videos) => (of ? `${n} (${Math.round((n / of) * 100)}%)` : "–");
+  const some = (n, what) => (n == null ? "–" : `${n} ${what}`);
+  const rows = [
+    ["Looked at", (d) => d.videos],
+    ["Start with an ad or a request", (d) => share(d, d.ad)],
+    ["Start with a link", (d) => share(d, d.link)],
+    ["Start with text", (d) => share(d, d.text)],
+    ["Empty", (d) => share(d, d.empty)],
+    ["Usual length", (d) => some(d.length, "letters")],
+    ["Have a list of sections", (d) => share(d, d.lists)],
+    ["Of those, start at 0:00", (d) => share(d, d.fromZero, d.lists)],
+    ["Of those, sections have names", (d) => share(d, d.named, d.lists)],
+    ["Usual number of sections", (d) => some(d.sections, "sections")],
+    ["The list usually starts after", (d) => some(d.listAt, "letters")],
+  ];
+  $("descHead").replaceChildren(el("tr", null, el("th", null, ""), el("th", null, "All"), el("th", null, "Good videos")));
+  $("descRows").replaceChildren(...rows.map(([name, show]) => el("tr", null, td(name), td(show(all)), td(show(good)))));
+}
+
 function render() {
   const entries = current.entries.slice().reverse();
   const scored = current.entries.filter(isRequest);
@@ -199,6 +222,7 @@ function render() {
     .join(" · ");
 
   renderBench();
+  renderDescriptions();
   const rows = $("rows");
   rows.textContent = "";
   for (const e of entries) {

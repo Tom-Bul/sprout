@@ -1,4 +1,4 @@
-/* global BYT_ACCOUNT, BYT_FILTER, BYT_QUICK, BYT_LIBRARY, BYT_MUSICKIND, BYT_DEEPER, BYT_OTHER, SURE, backup, backupSoon, browser, importBackup, installInfo */
+/* global BYT_ACCOUNT, BYT_FILTER, BYT_QUICK, BYT_LIBRARY, BYT_MUSICKIND, BYT_DEEPER, BYT_OTHER, BYT_DESCRIBE, SURE, backup, backupSoon, browser, importBackup, installInfo */
 // Talks to Ollama on this computer. Content scripts send batches of videos,
 // we answer with a score for each, and remember scores so a video is only
 // ever rated once.
@@ -11,6 +11,7 @@ const L = BYT_LIBRARY;
 const MK = BYT_MUSICKIND;
 const D = BYT_DEEPER;
 const O = BYT_OTHER;
+const DS = BYT_DESCRIBE;
 const BATCH = 12;
 const TIMEOUT_MS = 90000;
 // Room for the library: this many videos that may be forgotten. The ones that
@@ -471,7 +472,7 @@ async function forget(items, why) {
       // library that lost its data (makeBackup), so these are taken off first.
       await store.set({ lastBackupVideos: Math.max(0, lastBackupVideos - ids.length) });
       const before = Object.fromEntries(ids.map((id) => [L.libKey(id), now(id).rec]));
-      await store.remove(ids.flatMap((id) => [L.libKey(id), WORDS + id, MUSIC_KIND + id]));
+      await store.remove(ids.flatMap((id) => [L.libKey(id), WORDS + id, MUSIC_KIND + id, DS.DESC + id]));
       // Marked at that very moment: back again.
       const after = await read(ids);
       const back = ids.filter((id) => L.stays(after(id)) && !after(id).rec);
@@ -856,6 +857,15 @@ async function fetchVideoPage(id, signal) {
 // The old setting for the removed Android route.
 if (browser.storage.sync.remove) browser.storage.sync.remove("androidTranscripts").catch(() => {});
 
+// How the description looks, while the page is here anyway (describe.js).
+function noteDescription(id, description) {
+  try {
+    store.set({ [DS.DESC + id]: DS.describe(description) }).catch(() => {});
+  } catch (e) {
+    console.warn("description", e); // a note is never worth a check
+  }
+}
+
 let visionWorks = true; // set false if the model refuses images
 async function fetchThumbnail(id, signal) {
   if (!visionWorks) return null;
@@ -995,6 +1005,7 @@ async function deepCheck({ video, tabId, verdict, review }, signal) {
   let page = null;
   if (!video.linkOnly && (await pageCouldChange(a, verdict, review, video.title))) {
     page = await fetchVideoPage(video.id, signal);
+    if (page) noteDescription(video.id, page.description);
     if (signal.aborted) throw new Error("cancelled");
     // YouTube files music lessons under Music too: there the AI's word counts.
     const lesson = F.GROWTH.includes(a.kind) && lessonTitle(video);
@@ -2600,6 +2611,13 @@ async function rescoreAll() {
 }
 const keeps = (v) => !!v && (!!v.user || !!v.refined);
 
+// For the log page: all of them, and the good ones, which goals are made of.
+function descriptionTotals(all) {
+  const notes = Object.entries(all).filter(([k, d]) => k.startsWith(DS.DESC) && d);
+  const good = notes.filter(([k]) => L.isGood(F.capScore(all[cacheKey(k.slice(DS.DESC.length))] || null)));
+  return { all: DS.totals(notes.map(([, d]) => d)), good: DS.totals(good.map(([, d]) => d)) };
+}
+
 // Your marks are also kept in "fb:" records. If a saved score lost one
 // (an older "Re-score" wiped them), it's put back from there.
 async function restoreMarks(read = store.get(null)) {
@@ -2750,6 +2768,7 @@ BYT_ACCOUNT.listen((msg, sender) => {
       corrections: Object.keys(all)
         .filter((k) => k.startsWith("fb:"))
         .map((k) => all[k]),
+      descriptions: descriptionTotals(all),
       version: browser.runtime.getManifest().version,
     }));
   }

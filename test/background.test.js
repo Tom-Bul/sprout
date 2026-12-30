@@ -127,7 +127,7 @@ function start({ changed = null, page = PAGE, local = {}, sync = {}, slow, kind 
       tabs: { sendMessage: async () => {} },
     },
   });
-  for (const f of ["account.js", "filter.js", "library.js", "quick.js", "musickind.js", "deeper.js", "other.js", "background.js", "backup.js"]) {
+  for (const f of ["account.js", "filter.js", "library.js", "quick.js", "musickind.js", "deeper.js", "other.js", "describe.js", "background.js", "backup.js"]) {
     vm.runInContext(fs.readFileSync(path.join(SRC, f), "utf8"), context);
   }
   const send = (type, ...videos) => listener({ type, videos }, { tab: { id: 1 } });
@@ -809,6 +809,29 @@ test("a full check opens the video's page only when its first look could change 
   assert.strictEqual(flips.local["s6:f"].page, true);
 });
 
+test("a description is noted only when the page is open anyway, and changes nothing else", async () => {
+  const page = '"shortDescription":"About bridges.\\n0:00 Intro\\n1:00 The arch\\n2:00 The end","category":"Education"';
+  const plain = start({ kind: "light:mid", deepKind: "junk:low" });
+  const noted = start({ kind: "light:mid", deepKind: "junk:low", page, saved: [], local: { backupMainOk: true, "lib:f": { id: "f", title: "Thing f", lastSeen: Date.now() } } });
+  for (const app of [plain, noted]) {
+    await app.send("classify", video("f"));
+    await until(() => app.local["s6:f"] && app.local["s6:f"].deep);
+  }
+  const without = ({ t, ...v }) => structuredClone(v);
+  assert.deepStrictEqual(without(noted.local["s6:f"]), without(plain.local["s6:f"]));
+  assert.deepStrictEqual([...noted.toYouTube], [...plain.toYouTube]);
+  assert.deepStrictEqual(structuredClone(noted.local["ds:f"].sections), ["Intro", "The arch", "The end"]);
+  const log = await noted.listener({ type: "getLog" }, {});
+  assert.strictEqual(log.descriptions.all.lists, 1);
+  assert.strictEqual(log.descriptions.good.videos, 0);
+  assert.ok(!JSON.stringify(log.descriptions).includes("arch"));
+  // No page opened: no note.
+  const same = start({ kind: "light:mid", page });
+  await same.send("classify", video("s"));
+  await until(() => same.local["s6:s"] && same.local["s6:s"].deep);
+  assert.ok(!("ds:s" in same.local));
+});
+
 test("after a fresh start the good backup file is left alone, even after the background restarts", async () => {
   const local = {};
   start({ local }); // storage was wiped: nothing in the library
@@ -943,7 +966,7 @@ function agedLibrary() {
     Object.assign(local, more);
   };
   for (const d of [1, 2, 3]) put(`new${d}`, d, { kind: "junk", quality: "low", score: 1 });
-  put("junk", 8, { kind: "junk", quality: "low", score: 1 }, { "go:junk": ["x"], "mk:junk": { kind: "jazz" } });
+  put("junk", 8, { kind: "junk", quality: "low", score: 1 }, { "go:junk": ["x"], "mk:junk": { kind: "jazz" }, "ds:junk": { len: 5 } });
   put("junk6", 6, { kind: "junk", quality: "low", score: 1 });
   put("news", 8, { kind: "news", quality: "mid", score: 4 });
   put("fun29", 29, { kind: "light", quality: "mid", score: 4 });
@@ -973,7 +996,7 @@ test("old videos are forgotten after a backup that has them, and their scores st
   const gone = libraryOf(before).filter((id) => !libraryOf(local).includes(id));
   assert.deepStrictEqual(gone, ["fun", "junk", "lofi", "news", "song"]);
   for (const id of gone) assert.deepStrictEqual(local[`s6:${id}`], before[`s6:${id}`]);
-  assert.ok(!("go:junk" in local) && !("mk:junk" in local));
+  assert.ok(!("go:junk" in local) && !("mk:junk" in local) && !("ds:junk" in local));
   assert.strictEqual(local.forgotten.videos, 5);
   assert.strictEqual(local.lastBackupVideos, libraryOf(local).length);
   const again = await app.listener({ type: "backup" }, {});
