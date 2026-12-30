@@ -195,6 +195,38 @@ function renderDescriptions() {
   $("descRows").replaceChildren(...rows.map(([name, show]) => el("tr", null, td(name), td(show(all)), td(show(good)))));
 }
 
+async function renderGarden() {
+  const g = current.garden;
+  $("garden").hidden = !(g && g.read);
+  if (!g || !g.read) return;
+  $("gardenTotals").textContent = [
+    `${g.read} of ${g.good} good videos read`,
+    `${g.placed} put under a subject`,
+    `${g.waiting} waiting, not sure`,
+    g.checked ? `right: ${g.right} of the ${g.checked} you checked (${Math.round((g.right / g.checked) * 100)}%)` : "none checked by you yet",
+  ].join(" · ");
+  const list = await browser.runtime.sendMessage({ type: "gardenList" }).catch(() => null);
+  if (!list) return;
+  $("gardenSubjects").replaceChildren(...list.subjects.map((s) => el("tr", null, td(s.name), td(s.about), td(s.videos))));
+  $("gardenCheck").hidden = !list.check.length;
+  // The same videos: left alone, or a button would vanish under the pointer.
+  const now = list.check.map((v) => v.id + v.subject).join();
+  if ($("gardenRows").dataset.shown === now) return;
+  $("gardenRows").dataset.shown = now;
+  const button = (v, right) => {
+    const b = el("button", { type: "button" }, right ? "Right" : "Wrong");
+    b.addEventListener("click", async () => {
+      b.closest("tr").querySelectorAll("button").forEach((x) => (x.disabled = true));
+      await browser.runtime.sendMessage({ type: "gardenCheck", id: v.id, right }).catch(() => {});
+      load();
+    });
+    return b;
+  };
+  $("gardenRows").replaceChildren(
+    ...list.check.map((v) => el("tr", null, td(`${v.title}${v.channel ? ` (${v.channel})` : ""}`), td(v.subject), el("td", null, button(v, true), " ", button(v, false))))
+  );
+}
+
 function render() {
   const entries = current.entries.slice().reverse();
   const scored = current.entries.filter(isRequest);
@@ -223,6 +255,7 @@ function render() {
 
   renderBench();
   renderDescriptions();
+  renderGarden();
   const rows = $("rows");
   rows.textContent = "";
   for (const e of entries) {

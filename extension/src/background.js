@@ -1,4 +1,4 @@
-/* global BYT_ACCOUNT, BYT_FILTER, BYT_QUICK, BYT_LIBRARY, BYT_MUSICKIND, BYT_DEEPER, BYT_OTHER, BYT_DESCRIBE, SURE, backup, backupSoon, browser, importBackup, installInfo */
+/* global BYT_ACCOUNT, BYT_GARDEN_LOG, BYT_FILTER, BYT_QUICK, BYT_LIBRARY, BYT_MUSICKIND, BYT_DEEPER, BYT_OTHER, BYT_DESCRIBE, SURE, backup, backupSoon, browser, importBackup, installInfo */
 // Talks to Ollama on this computer. Content scripts send batches of videos,
 // we answer with a score for each, and remember scores so a video is only
 // ever rated once.
@@ -224,8 +224,10 @@ function rememberSeen(videos, where) {
   });
 }
 
+let lastPlaying = 0; // when a video last said it's playing (every 10 s)
 function rememberWatch(report) {
   if (!report || !report.id) return Promise.resolve({ ok: false });
+  if (report.played > 0) lastPlaying = Date.now();
   return libraryWrite(async () => {
     const k = L.watchKey(report.id);
     const saved = (await store.get([k]))[k];
@@ -472,7 +474,7 @@ async function forget(items, why) {
       // library that lost its data (makeBackup), so these are taken off first.
       await store.set({ lastBackupVideos: Math.max(0, lastBackupVideos - ids.length) });
       const before = Object.fromEntries(ids.map((id) => [L.libKey(id), now(id).rec]));
-      await store.remove(ids.flatMap((id) => [L.libKey(id), WORDS + id, MUSIC_KIND + id, DS.DESC + id]));
+      await store.remove(ids.flatMap((id) => [L.libKey(id), WORDS + id, MUSIC_KIND + id, DS.DESC + id, `gv:${id}`, `gp:${id}`]));
       // Marked at that very moment: back again.
       const after = await read(ids);
       const back = ids.filter((id) => L.stays(after(id)) && !after(id).rec);
@@ -1747,6 +1749,8 @@ async function runNextReview() {
     await sage(async () => (await nextArtLook()) || nextEssayLook());
   }
   if (!item) {
+    // The garden's sorting (gardener.js), a small batch at a time.
+    if (globalThis.BYT_GARDEN_IDLE && (await globalThis.BYT_GARDEN_IDLE())) return;
     // Spare time only: share.js scores a batch for the shared list, then
     // pump comes back here. Otherwise lookups and classify wake it again.
     if (globalThis.BYT_SHARE_IDLE) await globalThis.BYT_SHARE_IDLE();
@@ -2763,15 +2767,18 @@ BYT_ACCOUNT.listen((msg, sender) => {
   }
   if (msg && msg.type === "feedback") return feedback(msg.video, msg.vote, msg.aiScore);
   if (msg && msg.type === "getLog") {
-    return Promise.all([logLoaded, store.get(null)]).then(([, all]) => ({
+    return Promise.all([logLoaded, store.get(null), globalThis.BYT_GARDEN_LOG ? BYT_GARDEN_LOG.totals() : null]).then(([, all, garden]) => ({
       entries: logEntries,
       corrections: Object.keys(all)
         .filter((k) => k.startsWith("fb:"))
         .map((k) => all[k]),
       descriptions: descriptionTotals(all),
+      garden,
       version: browser.runtime.getManifest().version,
     }));
   }
+  if (msg && msg.type === "gardenList") return BYT_GARDEN_LOG.list();
+  if (msg && msg.type === "gardenCheck") return BYT_GARDEN_LOG.check(msg.id, !!msg.right);
   if (msg && msg.type === "clearLog") {
     logEntries = [];
     return store.set({ log: [] }).then(() => ({ ok: true }));

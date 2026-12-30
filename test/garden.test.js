@@ -1,0 +1,101 @@
+const test = require("node:test");
+const assert = require("node:assert");
+const G = require("../extension/src/garden.js");
+
+// Made-up videos in a space of 24 numbers: each kind around its own corner.
+function cloud(sizes, noise = 0.9) {
+  let s = 7;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647) - 0.5;
+  const out = [];
+  sizes.forEach((n, k) => {
+    for (let i = 0; i < n; i++) out.push(Array.from({ length: 24 }, (_, d) => (d === k ? 1 : 0) + noise * rnd()));
+  });
+  return out.map((v) => G.unpack(G.pack(v)));
+}
+// Comparing all pairs each time.
+function slowly(vecs, alike) {
+  const c = vecs.map((v, i) => [i]);
+  const s = (a, b) => a.reduce((t, i) => t + b.reduce((u, j) => u + G.likeness(vecs[i], vecs[j]), 0), 0) / a.length / b.length;
+  for (;;) {
+    let best = [-9];
+    for (let x = 0; x < c.length; x++) for (let y = 0; y < x; y++) best = s(c[x], c[y]) > best[0] ? [s(c[x], c[y]), x, y] : best;
+    if (best[0] < alike) return c;
+    c[best[2]].push(...c[best[1]]);
+    c.splice(best[1], 1);
+  }
+}
+const same = (gs) => gs.map((g) => [...g].sort((a, b) => a - b).join()).sort();
+
+test("packed numbers stay as alike as they were", () => {
+  const a = Array.from({ length: 768 }, (_, i) => Math.sin(i) / 20);
+  const b = Array.from({ length: 768 }, (_, i) => Math.sin(i + 0.7) / 20);
+  const length = (v) => Math.sqrt(G.likeness(v, v));
+  assert.ok(Math.abs(G.likeness(G.unpack(G.pack(a)), G.unpack(G.pack(b))) - G.likeness(a, b) / length(a) / length(b)) < 0.01);
+  assert.strictEqual(G.pack(a).length, 1024);
+});
+
+test("groups are the same as when all pairs are compared each time", async () => {
+  for (const [sizes, noise] of [[[12, 9, 5, 1, 1], 0.9], [[20, 20], 1.4], [[1], 1], [[], 1], [[6, 6, 6], 2]]) {
+    const vecs = cloud(sizes, noise);
+    for (const alike of [0.2, 0.48, 0.7]) assert.deepStrictEqual(same(await G.groups(vecs, alike)), same(slowly(vecs, alike)));
+  }
+});
+
+test("videos that are all the same don't keep it busy for ever", async () => {
+  const one = cloud([1])[0];
+  assert.strictEqual((await G.groups(Array(30).fill(one)))[0].length, 30);
+});
+
+test("the nearest videos agree on a subject, or on none", () => {
+  const vecs = cloud([6, 6]);
+  const others = vecs.slice(1).map((vec, i) => ({ vec, s: i < 5 ? "1" : "2" }));
+  assert.strictEqual(G.nearest(vecs[0], others), "1");
+  assert.strictEqual(G.nearest(vecs[0], others.map((o, i) => ({ ...o, s: String(i) }))), G.NONE);
+  assert.strictEqual(G.nearest(vecs[0], []), G.NONE);
+});
+
+const answer = (content) => ({ message: { content } });
+test("a letter says which subject, and anything else says nothing", () => {
+  const q = G.which({ title: "A" }, [{ id: "s1", name: "Boats", about: "b" }, { id: "s2", name: "Bread", about: "b" }]);
+  assert.deepStrictEqual(["b", "B.", "x", "*a*", "z", "Bread", ""].map((t) => q.read(answer(t))), ["s2", "s2", G.NONE, "s1", null, null, null]);
+  assert.match(q.body("m").messages[0].content, /b = Bread: b/);
+});
+
+const boats = Array.from({ length: 16 }, (_, i) => ({ title: `Boat ${i}` }));
+const bread = Array.from({ length: 12 }, (_, i) => ({ title: `Bread ${i}` }));
+// A Sage that names what it's told and picks by the first word of the title.
+const sage = (names, finds) => {
+  const asked = [];
+  return {
+    asked,
+    ask: async (q) => {
+      const { messages } = q.body("sage");
+      asked.push(messages);
+      const text = messages[0].content;
+      if (/^These videos/.test(text)) return q.read(answer(names.shift()));
+      return q.read(answer(text.split("\n").filter((l) => /^\d+\. /.test(l) && finds(l)).map((l) => parseInt(l, 10)).join(", ")));
+    },
+  };
+};
+
+test("a name counts when its videos are found back by it", async () => {
+  const s = sage(["Boats | How boats are built."], (l) => /Boat/.test(l));
+  assert.deepStrictEqual(await G.nameGroup(boats, bread, [], s.ask), { name: "Boats", about: "How boats are built" });
+  assert.strictEqual(s.asked.length, 2);
+});
+
+test("a name that fits everything, or is taken, gets one more try and is then refused", async () => {
+  const wide = sage(["Things | All.", "Stuff | All."], () => true);
+  assert.strictEqual(await G.nameGroup(boats, bread, [], wide.ask), null);
+  assert.strictEqual(wide.asked.length, 4);
+  assert.match(wide.asked[2][2].content, /wrongly lets in/);
+  const taken = sage(["Boats | Again.", "Sailing | Boats at sea."], (l) => /Boat/.test(l));
+  assert.strictEqual((await G.nameGroup(boats, bread, ["boats"], taken.ask)).name, "Sailing");
+  const mute = sage(["I can't", ""], () => true);
+  assert.strictEqual(await G.nameGroup(boats, bread, [], mute.ask), null);
+});
+
+test("only a plain yes from Sage counts", () => {
+  const q = G.fits({ title: "A" }, { id: "s1", name: "Boats", about: "b" });
+  assert.deepStrictEqual(["yes", "Yes.", "**Yes**", "no", "", "Yesterday"].map((t) => q.read(answer(t))), ["s1", "s1", "s1", G.NONE, G.NONE, G.NONE]);
+});
