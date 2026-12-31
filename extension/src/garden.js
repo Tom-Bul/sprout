@@ -251,10 +251,11 @@
       const [, a, b] = best;
       open = [...open.filter((g) => g !== a && g !== b), { ids: [...a.ids, ...b.ids], sum: a.sum.map((v, i) => v + b.sum[i]), kids: [a, b] }];
     }
-    // Without one that only just joined and is clearly further away.
+    // Without late joiners that aren't close enough to the rest themselves.
     const core = (g) => {
-      const main = g.kids.find((k) => k.ids.length >= BUD.videos && g.ids.length - k.ids.length < BUD.videos && inner(k) >= inner(g) + BUD.closer);
-      return main ? core(main) : g;
+      const [a, b] = g.kids[0].ids.length < g.kids[1].ids.length ? [g.kids[1], g.kids[0]] : g.kids;
+      const near = likeness(a.sum, b.sum) / a.ids.length / b.ids.length;
+      return near < floor && a.ids.length >= BUD.videos && b.ids.length < BUD.videos ? core(a) : g;
     };
     const found = [];
     const down = (g, top) => {
