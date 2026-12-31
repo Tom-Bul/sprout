@@ -162,7 +162,7 @@
         [
           {
             role: "system",
-            content: `Put a YouTube video into one subject. The subjects:\n${list.map((s, i) => `${LETTERS[i]} = ${s.name}: ${s.about}`).join("\n")}\nx = None: about something else, or playing a game, jokes, ambience, clips with nothing to learn\nAnswer with the letter only.`,
+            content: `Put a YouTube video into one subject. The subjects:\n${list.map((s, i) => `${LETTERS[i]} = ${s.name}: ${aboutOf(s)}`).join("\n")}\nx = None: about something else, or playing a game, jokes, ambience, clips with nothing to learn\nAnswer with the letter only.`,
           },
           { role: "user", content: line(video) },
         ],
@@ -175,20 +175,123 @@
   // Sage's part is a stricter question about that one subject. Asking which
   // one, as Scout is, let in vague titles: 78 of 92 right, with this 74 of 82
   // (the real models on the test copy, 2026-12-30).
+  // Making games has its own question: "only about teaching" (Tom, 2026-12-31).
+  // Sage let in half of the updates and playtests anyway, so a title that
+  // says it's one has to ask or explain something too.
+  const MAKING_GAMES = "Game development";
+  const SHOWS_A_GAME = /\b(dev ?-?log|play ?-?test\w*|trailer|teaser|demo|tournament|gameplay|let'?s play)\b/i;
+  const EXPLAINS = /\?|\b(how|why|what|learn\w*|tutorial|explain\w*|lessons?|guide|from scratch)\b/i;
   function fits(video, s) {
+    const games = sameName(s.name, MAKING_GAMES);
+    const showing = games && SHOWS_A_GAME.test(video.title) && !EXPLAINS.test(video.title);
     return {
       body: ask(
         [
           {
             role: "system",
-            content: `Subject: ${s.name}. ${s.about}\nSomeone wants to learn about this subject. Is the YouTube video below really about it, and is there something to learn from it? Say no when it only touches the subject, when you can't tell from the title and themes, or when it's playing a game, jokes, ambience or music.\nAnswer yes or no only.`,
+            content: `Subject: ${s.name}. ${aboutOf(s)}\n${games ? "Someone wants to learn how to make video games. Would the YouTube video below teach them something they could use for their own game? Say no when it mostly presents one game, an update on how far it is, a demo, a playtest or a review." : "Someone wants to learn about this subject. Is the YouTube video below really about it, and is there something to learn from it? Say no when it only touches the subject, when you can't tell from the title and themes, or when it's playing a game, jokes, ambience or music."}\nAnswer yes or no only.`,
           },
           { role: "user", content: line(video) },
         ],
         4
       ),
-      read: (body) => (/^\W*yes\b/i.test(said(body)) ? s.id : NONE),
+      read: (body) => (/^\W*yes\b/i.test(said(body)) && !showing ? s.id : NONE),
     };
+  }
+
+  // What kind of video it is. A plant is for learning: trailers, playtests,
+  // progress updates, gossip and jokes stay off, and the story of a novel or
+  // a game only belongs with stories and films (Tom, 2026-12-31).
+  const KINDS = [
+    ["a", "it explains or teaches something about the real world, or how something is made or done"],
+    ["b", "it retells or explains the story or world of a novel, film, series or game"],
+    ["c", "it only shows off, plays, tests or announces a game, product or project, or says how far it is"],
+    ["d", "a talk, interview or debate on a named topic"],
+    ["e", "news, opinion or gossip about a company or a person"],
+    ["f", "a joke, parody or sketch"],
+  ];
+  const GUEST = "guest"; // a talk show episode that only names its guest
+  const TEACHES = ["a", "d"];
+  const ABOUT_STORIES = ["Stories", "Film"];
+  const welcome = (kind, s) => TEACHES.includes(kind) || (kind === "b" && ABOUT_STORIES.some((n) => sameName(n, s.name)));
+  function kindOf(video) {
+    const guest = guestOf(video.title);
+    return {
+      body: ask(
+        guest
+          ? [{ role: "user", content: `A talk show episode is called "${video.title}". What does the title name?\na = only the guest\nb = a topic\nAnswer with the letter only.` }]
+          : [
+              { role: "system", content: `What kind of YouTube video is this, going by its title, channel and themes?\n${KINDS.map(([k, text]) => `${k} = ${text}`).join("\n")}\nAnswer with the letter only.` },
+              { role: "user", content: line(video) },
+            ],
+        4
+      ),
+      // An answer that can't be read keeps nothing off: the other question said yes.
+      read: (body) => {
+        if (guest) return /^\W*a\b/i.test(said(body)) ? GUEST : "d";
+        const m = said(body).toLowerCase().match(/^["'(*]*([a-f])(?![a-z])/);
+        return m ? m[1] : "a";
+      },
+    };
+  }
+  // "Some Show #123 - First Last": what's left without the show and its number,
+  // when that could be just names. Sage is asked whether it is.
+  const EPISODE = /\b(?:experience|podcast|show|jre|episode|ep\.?)\s*#?\s*\d+\b/i;
+  function guestOf(title) {
+    const parts = String(title).split(/\s*(?:\||\s[-–—]\s|:\s)\s*/).filter(Boolean);
+    const rest = parts.filter((p) => !EPISODE.test(p));
+    if (rest.length !== 1 || rest.length === parts.length) return null;
+    const names = rest[0].split(/\s*(?:&|,|\band\b|\bwith\b|\bx\b)\s*/).filter(Boolean);
+    return names.length && names.every((n) => /^(?:\p{Lu}[\p{L}.'’-]*\s*){1,4}$/u.test(n)) ? rest[0] : null;
+  }
+
+  // ---------- Series ----------
+  // "Part 2", "Lecture 1", "Lesson 4", "Chapter 6", with nothing but a sign
+  // after the number: "Part 3 is a good film" is about a film, and so is a "Part
+  // Three" in words. Numbers without
+  // such a word are mostly podcasts and updates, which stand alone. They count
+  // only when a channel has three with the same words in front.
+  const ROMAN = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x"];
+  const PART = /(?:^|[^\p{L}])(part|pt\.?|lecture|lesson|chapter)\s*#?\s*(\d{1,3}|[ivx]+)(?=\s*(?:$|[^\p{L}\p{N}\s]|of\s+\d))/iu;
+  const NUMBERED = /^(.*\p{L}.*?)\s*#(\d{1,2})(?!\d)/u;
+  const SHOWS = /\b(podcast|experience|show|jre|ep|eps|episode|dev ?log|update|vlog|stream|live|news)\b/i;
+  const bare = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  function partOf(v) {
+    const title = String(v.title);
+    const m = title.match(PART);
+    if (m) {
+      const said = m[2].toLowerCase();
+      const n = /^\d/.test(said) ? +said : ROMAN.indexOf(said) + 1;
+      if (!n) return null;
+      const before = title.slice(0, m.index + m[0].search(/\p{L}/u));
+      const near = bare(before.split("|").pop());
+      return { key: `${bare(v.channel)}|${near || bare(before)}|${m[1].toLowerCase().slice(0, 2)}`, n, sure: true };
+    }
+    const h = title.match(NUMBERED);
+    return h && !SHOWS.test(`${title} ${v.channel || ""}`) && +h[2] ? { key: `${bare(v.channel)}|${bare(h[1])}|#`, n: +h[2], sure: false } : null;
+  }
+  // A series is one thing: { <first part>: [its parts, in order] } in whole,
+  // and off: parts nobody should start with, because the first one is
+  // missing. One missing further on is skipped. videos: [{ id, title, channel }].
+  function series(videos) {
+    const found = new Map();
+    for (const v of videos) {
+      const p = partOf(v);
+      if (!p) continue;
+      if (!found.has(p.key)) found.set(p.key, { sure: p.sure, parts: new Map() });
+      const { parts } = found.get(p.key);
+      if (!parts.has(p.n)) parts.set(p.n, []);
+      parts.get(p.n).push(v.id);
+    }
+    const whole = new Map();
+    const off = new Set();
+    for (const { sure, parts } of found.values()) {
+      if (!sure && parts.size < 3) continue;
+      const run = parts.has(1) ? [...parts.keys()].sort((a, b) => a - b).map((n) => parts.get(n)[0]) : [];
+      if (run.length > 1) whole.set(run[0], run);
+      for (const ids of parts.values()) for (const id of ids) if (!run.includes(id)) off.add(id);
+    }
+    return { whole, off };
   }
 
   // A subject is as broad as a shelf in a bookshop: History, not "ancient
@@ -196,7 +299,7 @@
   // these fits it's taken, so two groups about the past become one plant.
   const SHELVES = [
     ["History", "What happened in the past, from ancient peoples to modern times."],
-    ["Theology", "God, the Bible, faith and what religions teach."],
+    ["Theology", "God, the Bible, faith and what religions teach. Not Gnostic or apocryphal texts."],
     ["Philosophy", "Thinkers and their ideas about truth, meaning and how to live."],
     ["Psychology", "How the mind works, feelings, behaviour and mental health."],
     ["Self-improvement", "Habits, discipline, learning and becoming a better person."],
@@ -206,17 +309,17 @@
     ["Business", "Starting and running a company, marketing and selling."],
     ["Mathematics", "Numbers, proofs, shapes and statistics."],
     ["Physics", "Matter, energy, forces and how the universe works."],
-    ["Space", "Planets, stars, rockets and astronomy."],
+    ["Space", "Real planets, stars, rockets and astronomy. Not fiction."],
     ["Biology", "Living things, cells, genes and evolution."],
     ["Nature", "Animals, plants, landscapes and the climate."],
     ["Engineering", "How machines, buildings and electronics are designed and built."],
     ["Programming", "Writing software, languages, tools and how computers work."],
     ["Artificial intelligence", "How AI works, how it's used and what it changes."],
-    ["Game development", "Designing, programming and publishing video games."],
+    ["Game development", "Learning how video games are designed, programmed and made. Not trailers or playing."],
     ["Design", "How things are made clear, useful and good to look at."],
     ["Art", "Drawing, painting, sculpture, animation and artists."],
     ["Film", "How films are made, and what they mean."],
-    ["Literature", "Books, stories, poems and writing."],
+    ["Stories", "Novels, science fiction, horror and myths: their worlds, characters and meaning."],
     ["Music theory", "How music works, playing an instrument and composing."],
     ["Crafts", "Making and repairing things by hand, in wood, metal or cloth."],
     ["Self-sufficiency", "Living off the land, gardening, building and survival."],
@@ -233,11 +336,16 @@
     ["Artificial intelligence", /\b(ai|machine learning)\b/i],
     ["Game development", /\bgame (design|dev|making|creation)\b/i],
     ["Programming", /\b(coding|software)\b/i],
+    // Four subjects about stories were much the same thing (2026-12-31).
+    ["Stories", /\b(literature|literary|fiction|horror|fantasy|narratives?|novels?|storytelling|mytholog\w*)\b/i],
   ];
   const onShelf = (name) => {
     const also = SHELVES.some((s) => sameName(s.name, name)) ? null : ALSO.find(([, words]) => words.test(name));
     return SHELVES.find((s) => sameName(s.name, also ? also[0] : name));
   };
+  // What a subject is about: the shelf's own sentence as it is now, also for a
+  // subject that was saved with an older one.
+  const aboutOf = (s) => (SHELVES.find((o) => sameName(o.name, s.name)) || s).about;
   // Goes up when subjects are named in another way: then those there are
   // already get looked at again.
   const NAMING = 2;
@@ -467,7 +575,7 @@
     return null;
   }
 
-  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, isLong, NONE, MOST, describe, pack, unpack, likeness, groups, nearLists, agreed, which, fits, NAMING, SHELVES, sameName, shelf, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, hasPlenty, hungry };
+  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, isLong, NONE, MOST, describe, pack, unpack, likeness, groups, nearLists, agreed, which, fits, kindOf, guestOf, welcome, series, NAMING, SHELVES, aboutOf, onShelf, sameName, shelf, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, watched, hasPlenty, hungry };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BYT_GARDEN = api;
 })(globalThis);

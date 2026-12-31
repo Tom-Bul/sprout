@@ -60,6 +60,7 @@ function start(local, { small = true, says = {}, playing = false, embedMs = 0 } 
       if (/^Subject: .*\nVideos:/.test(text)) return say("pick", text.split("\n").filter((l) => /^\d/.test(l) && l.includes(text.match(/^Subject: (\w+)s\./)[1])).map((l) => parseInt(l, 10)).join(", "));
       if (/^Put a YouTube video into one subject/.test(text)) return say("scout", (text.match(new RegExp(`^([a-z]) = ${user.match(/"(\w+)/)[1]}s:`, "m")) || [0, "x"])[1]);
       if (/^Subject: /.test(text)) return say("sage", "yes");
+      if (/^What kind of YouTube video/.test(text)) return say("kind", "a");
       asked.push("other");
       const n = (user.match(/^v\d+:/gm) || []).length;
       return json({ message: { content: Array.from({ length: n }, (_, i) => `v${i} learn:mid history`).join("\n") } });
@@ -418,4 +419,112 @@ test("only videos of at least 10 minutes are in the garden, and your answers abo
   assert.deepStrictEqual([garden.good, garden.placed, garden.right, garden.checked], [20, 15, 2, 4]);
   assert.ok(!(await app.send({ type: "gardenList" })).check.some((v) => /^Boat[45]$/.test(v.id)));
   assert.strictEqual(local["gp:Boat4"].right, true);
+});
+
+test("a trailer doesn't get on a plant, also when Sage says it's about the subject", async () => {
+  const local = library([20, 4]);
+  const app = start(local, { says: { kind: (text, user) => (/number 3"/.test(user) ? "c" : "a") } });
+  await until(() => inChapters(local).length === 19);
+  await settled(app);
+  assert.deepStrictEqual([local["gp:Boat3"].s, local["gp:Boat3"].kind], [null, "c"]);
+  const n = app.asked.length;
+  app.run("pump()");
+  await settled(app);
+  assert.strictEqual(app.asked.length, n); // not asked again
+});
+
+test("videos placed before the kind was asked get a second look, except the ones you said Right about", async () => {
+  const local = library([20, 4]);
+  let strict = false;
+  const app = start(local, { says: { kind: (text, user) => (strict && /number [345]"/.test(user) ? "c" : "a") } });
+  await until(() => inChapters(local).length === 20);
+  await settled(app);
+  await app.send({ type: "gardenCheck", id: "Boat4", answer: "right" });
+  await app.send({ type: "gardenCheck", id: "Boat6", answer: "wrong" });
+  const { ch } = local["gp:Boat7"];
+  for (const k of Object.keys(local).filter((k) => k.startsWith("gp:"))) await app.set({ [k]: { ...local[k], kind: undefined } });
+  assert.strictEqual((await app.send({ type: "gardenList" })).check.length, 0); // not before the second look
+  strict = true;
+  const n = app.asked.length;
+  app.run("pump()");
+  await until(() => !local["gp:Boat3"].s && !local["gp:Boat5"].s);
+  await settled(app);
+  assert.deepStrictEqual([local["gp:Boat4"].right, !!local["gp:Boat4"].s, local["gp:Boat4"].kind, local["gp:Boat6"].s], [true, true, undefined, null]);
+  assert.deepStrictEqual([placed(local).length, local["gp:Boat7"].ch, local["gp:Boat7"].kind], [17, ch, "a"]);
+  assert.deepStrictEqual([...new Set(app.asked.slice(n))].sort(), ["kind", "sage"]);
+  assert.strictEqual(app.asked.slice(n).filter((a) => a === "kind").length, 18);
+});
+
+test("subjects about stories become one, and your answers stay", async () => {
+  const local = library([18, 16]);
+  const app = start(local);
+  await until(() => inChapters(local).length === 34);
+  await settled(app);
+  const [a, b] = subjects(local).sort((x, y) => x.t - y.t || (x.id < y.id ? -1 : 1));
+  const of = (s) => placed(local).filter((k) => local[k].s === s.id).map((k) => k.slice(3));
+  const [a1, a2] = of(a);
+  const [b1, b2, b3] = of(b);
+  for (const [id, answer] of [[a1, "right"], [a2, "wrong"], [b1, "right"], [b2, "wrong"], [b3, "skip"]]) await app.send({ type: "gardenCheck", id, answer });
+  // Still under the older name, and asked about when another one had an older name.
+  await app.set({ [`gs:${a.id}`]: { ...a, name: "Literature", t: 1, renamed: 1 }, [`gs:${b.id}`]: { ...b, name: "Science Fiction", t: 2 }, [`gp:${b1}`]: { ...local[`gp:${b1}`], with: `${a.id},${b.id}` } });
+  // Wrong in one of them and then right in the other, or not judged there.
+  const [, a3, a4] = of(a);
+  for (const id of [a3, a4]) await app.set({ [`gp:${id}`]: { ...local[`gp:${id}`], wrong: b.id, ...(id === a3 ? { right: true } : {}) } });
+  for (const id of of(a)) await app.set({ [`gp:${id}`]: { ...local[`gp:${id}`], with: `${a.id}~1` } });
+  app.run("pump()");
+  await until(() => subjects(local).length === 1 && inChapters(local).length === 30);
+  await settled(app);
+  const [s] = subjects(local);
+  assert.deepStrictEqual([s.id, s.name, s.core.length, s.chapters.length], [a.id, "Stories", a.core.length + b.core.length, 5]);
+  assert.ok(placed(local).every((k) => local[k].s === a.id));
+  assert.deepStrictEqual([local[`gp:${a1}`].right, local[`gp:${b1}`].right, local[`gp:${a2}`].wrong, local[`gp:${b2}`].wrong, local[`gp:${b3}`].skip], [true, true, a.id, a.id, a.id]);
+  assert.deepStrictEqual([a1, a3, a4].map((id) => [local[`gp:${id}`].s, local[`gp:${id}`].wrong].map(Boolean).join()), ["true,false", "true,false", "false,true"]);
+  const { garden } = await app.send({ type: "getLog" });
+  assert.deepStrictEqual([garden.placed, garden.right, garden.checked], [30, 3, 6]);
+});
+
+test("Not for me takes a video off for good, and isn't a mistake of the sorting", async () => {
+  const local = library([20, 4]);
+  const app = start(local);
+  await until(() => inChapters(local).length === 20);
+  await settled(app);
+  await app.send({ type: "gardenCheck", id: "Boat4", answer: "skip" });
+  const n = app.asked.length;
+  app.run("pump()");
+  await settled(app);
+  assert.strictEqual(app.asked.length, n);
+  assert.ok(!local["gp:Boat4"].s);
+  const { garden } = await app.send({ type: "getLog" });
+  assert.deepStrictEqual([garden.placed, garden.waiting, garden.right, garden.checked, garden.since.checked], [19, 0, 0, 0, 0]);
+  assert.ok(!(await app.send({ type: "gardenList" })).check.some((v) => v.id === "Boat4"));
+});
+
+test("ten answers are enough, more only when asked for", async () => {
+  const local = library([20, 4]);
+  const app = start(local);
+  await until(() => inChapters(local).length === 20);
+  await settled(app);
+  const list = (more) => app.send({ type: "gardenList", more });
+  for (const v of (await list(0)).check.slice(0, 7)) await app.send({ type: "gardenCheck", id: v.id, answer: "right" });
+  assert.deepStrictEqual([(await list(0)).check.length, (await list(0)).enough], [3, false]);
+  for (const v of (await list(0)).check) await app.send({ type: "gardenCheck", id: v.id, answer: "wrong" });
+  assert.deepStrictEqual([(await list(0)).check.length, (await list(0)).enough, (await list(1)).check.length], [0, true, 10]);
+});
+
+test("a series is one thing: its first part is placed, and lone later parts stay off", async () => {
+  const local = library([20, 4]);
+  const name = (id, title) => (local[`lib:${id}`].title = title);
+  name("Boat1", "Boat number 1, Part 1");
+  name("Boat2", "Boat number 1, Part 2");
+  name("Boat3", "Boat number 3, Part 4");
+  const app = start(local);
+  await until(() => inChapters(local).length === 18);
+  await settled(app);
+  assert.ok(local["gp:Boat1"].s && !["gv:Boat2", "gp:Boat2", "gp:Boat3"].some((k) => k in local));
+  const parts = async () => (await app.send({ type: "gardenList" })).check.find((v) => v.id === "Boat1").parts;
+  assert.strictEqual(await parts(), 2);
+  // Without a first part that can be on a plant the second one has no start.
+  await app.set({ "lib:Boat1": { ...local["lib:Boat1"], durationText: "1:30" } });
+  const { garden } = await app.send({ type: "getLog" });
+  assert.deepStrictEqual([garden.good, garden.placed], [21, 17]);
 });

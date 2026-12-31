@@ -58,10 +58,16 @@
   // A place in a subject that goes, moved to the one that stays, with your
   // answers. The chapters aren't the same ones, so those are asked again.
   function moveIn(p, kept) {
-    if (!p || !["s", "near", "wrong", "was"].some((x) => kept.has(p[x]))) return p;
+    if (!p || !["s", "near", "wrong", "was", "skip"].some((x) => kept.has(p[x]))) return p;
     const { ch, chScout, chSage, ...rest } = p;
     const out = kept.has(p.s) ? rest : { ...p };
-    for (const x of ["s", "near", "scout", "sage", "wrong", "was"]) if (kept.has(p[x])) out[x] = kept.get(p[x]);
+    for (const x of ["s", "near", "scout", "sage", "wrong", "was", "skip"]) if (kept.has(p[x])) out[x] = kept.get(p[x]);
+    // Wrong in one, then put under the other: your last word counts.
+    if (out.s && out.s === out.wrong) {
+      if (out.right) delete out.wrong;
+      else out.s = null;
+    }
+    if (Array.isArray(p.not)) out.not = p.not.map((x) => kept.get(x) || x);
     return out;
   }
 
@@ -69,9 +75,22 @@
   // scores and restores in between count at once.
   const lengthOf = (i) => i.durationSec || (i.watch && i.watch.durationSec) || L.seconds(i.durationText) || 0;
   async function look() {
-    const items = (await libraryItems()).filter((i) => i.title && L.isGood(i.verdict) && !L.tender(i) && G.isLong(lengthOf(i)));
+    const good = (await libraryItems()).filter((i) => i.title && L.isGood(i.verdict) && !L.tender(i) && G.isLong(lengthOf(i)));
     const all = await store.get(null);
+    // A series is one thing on a plant: its first part stands for it, and the
+    // others follow one by one. Later parts without the first one stay off.
+    const { whole: runs, off } = G.series(good);
+    for (const run of runs.values()) for (const id of run.slice(1)) off.add(id);
+    const items = good.filter((i) => !off.has(i.id) && !(all[G.PLACE + i.id] || {}).skip);
     const videos = new Map(items.map((i) => [i.id, { id: i.id, title: i.title, channel: i.channel, durationText: i.durationText, durationSec: lengthOf(i), themes: i.verdict.themes || [], watch: i.watch, checked: !!(i.verdict.refined || i.verdict.user) }]));
+    const byId = new Map(good.map((i) => [i.id, i]));
+    for (const [id, run] of runs) {
+      const v = videos.get(id);
+      if (!v) continue;
+      // The part that's next: whether the plant has enough depends on that one.
+      const next = byId.get(run.find((x) => !G.watched(byId.get(x).watch, lengthOf(byId.get(x)))) || run[run.length - 1]);
+      Object.assign(v, { parts: run, next: next.id, watch: next.watch, durationSec: lengthOf(next) });
+    }
     // A backup restored into a sorted library can bring a subject that's here
     // already: the older one stays, and takes over the other's videos.
     const subjects = [];
@@ -225,6 +244,27 @@
     }
     log({ type: "garden-subject", videos: group.length, named: !!name, ...(same ? { joined: true } : {}), ...(old ? { again: true } : {}), totalMs: Date.now() - at });
   }
+  // Subjects whose names now mean the same shelf become one (Literature and
+  // Science Fiction: Stories). Nothing is asked again and your answers stay.
+  // Only the chapters are written anew.
+  const outgrown = (s) => s.v === G.NAMING && !!G.onShelf(s.name) && !G.sameName(G.onShelf(s.name).name, s.name);
+  async function joinShelves() {
+    const all = await store.get(null);
+    const subjects = Object.entries(all).filter(([k, s]) => k.startsWith(G.SUBJECT) && named(s)).map(([, s]) => whole(s)).sort((a, b) => a.t - b.t);
+    const out = {};
+    const kept = new Map();
+    for (const name of new Set(subjects.filter(outgrown).map((s) => G.onShelf(s.name).name))) {
+      const same = subjects.filter((s) => s.v === G.NAMING && G.onShelf(s.name) && G.onShelf(s.name).name === name);
+      const [{ id, t, v, renamed }] = same;
+      for (const s of same) kept.set(s.id, id);
+      out[G.SUBJECT + id] = { id, name, about: G.onShelf(name).about, core: [...new Set(same.flatMap((s) => s.core))], t, v, ...(renamed ? { renamed } : {}) };
+    }
+    // with: "": who was asked under which names doesn't matter any more.
+    for (const [k, p] of Object.entries(all)) if (k.startsWith(G.PLACE) && p && moveIn(p, kept) !== p) out[k] = { ...moveIn(p, kept), with: "" };
+    await store.set(out);
+    await store.remove([...kept].filter(([from, to]) => from !== to).map(([from]) => G.SUBJECT + from));
+    log({ type: "garden-join", subjects: kept.size });
+  }
   // The videos of a subject whose name changed are asked about again. "Right"
   // stays when a video ends up there again. "Wrong" and "Not sure" were about
   // the old name. How often it was right until then is still counted.
@@ -238,6 +278,7 @@
       const right = p.s === from && p.right;
       if (right) answers.right++;
       if (right || p.wrong === from) answers.checked++;
+      if (p.skip) continue; // "Not for me" is about the video
       if (right && to) out[k] = { was: to };
       else gone.push(k);
     }
@@ -258,7 +299,12 @@
     const sage = [];
     for (const id of vecs.keys()) {
       const p = places.get(id);
-      if (p && p.s) continue;
+      if (p && p.s) {
+        // Placed before Sage was asked what kind of video it is: a second look,
+        // unless you said "Right".
+        if (p.kind === undefined && !p.right) sage.push({ id, near: p.s, again: true });
+        continue;
+      }
       const near = nearOf(id);
       if (near === G.NONE) continue;
       if (p && p.wrong === near) continue; // you said so
@@ -272,16 +318,32 @@
     return { scout, sage };
   }
   // What you said about a video, kept when it's asked about again.
-  const own = (p) => ({ ...(p && p.wrong ? { wrong: p.wrong } : {}), ...(p && p.was ? { was: p.was } : {}) });
+  const own = (p) => ({ ...(p && p.wrong ? { wrong: p.wrong, kind: p.kind } : {}), ...(p && p.was ? { was: p.was } : {}) });
   async function vote(todo, who, model, { videos, subjects, places }, signal) {
     const at = Date.now();
     await useModel(model);
     const now = withSubjects(subjects);
     let placed = 0;
-    for (const { id, near } of todo.slice(0, VOTES_AT_ONCE)) {
-      const q = who === "scout" ? G.which(videos.get(id), subjects) : G.fits(videos.get(id), subjects.find((s) => s.id === near));
-      const said = q.read(await request("/api/chat", q.body(model), signal));
-      const p = who === "scout" ? { ...own(places.get(id)), not: ((places.get(id) || {}).with === now && places.get(id).not) || [], with: now, near, scout: said } : { ...places.get(id), sage: said };
+    for (const { id, near, again } of todo.slice(0, VOTES_AT_ONCE)) {
+      const subject = subjects.find((s) => s.id === near);
+      const q = who === "scout" ? G.which(videos.get(id), subjects) : G.fits(videos.get(id), subject);
+      let said = q.read(await request("/api/chat", q.body(model), signal));
+      let kind;
+      if (who === "sage" && said === near) {
+        const k = G.kindOf(videos.get(id));
+        kind = k.read(await request("/api/chat", k.body(model), signal));
+        if (!G.welcome(kind, subject)) said = G.NONE;
+      }
+      if (again) {
+        const key = G.PLACE + id;
+        const p = (await store.get([key]))[key];
+        if (!p || p.s !== near || p.right) continue; // you answered meanwhile
+        if (said === near) await store.set({ [key]: { ...p, kind } });
+        else await store.set({ [key]: { ...own(p), with: now, near, scout: p.scout, sage: said, kind, not: [near], s: null, t: Date.now() } });
+        if (said === near) placed++;
+        continue;
+      }
+      const p = who === "scout" ? { ...own(places.get(id)), not: ((places.get(id) || {}).with === now && places.get(id).not) || [], with: now, near, scout: said } : { ...places.get(id), sage: said, kind };
       const s = p.sage === near && p.scout === near ? near : null;
       if (!s && (p.sage !== undefined || p.scout !== near)) p.not = [...(p.not || []), near];
       if (s) placed++;
@@ -405,6 +467,7 @@
     const scout = await getModel();
     if (!review.on || review.model === scout || Date.now() < sageRestsUntil || !(await reviewModelInstalled(review.model))) return null;
     const sage = reviewInstalled.name || review.model;
+    if (g.subjects.some(outgrown)) return joinShelves;
     const old = g.subjects.find((s) => s.v !== G.NAMING);
     if (old) {
       // Groups that got no name the way it was done before may get one now.
@@ -483,33 +546,42 @@
   globalThis.BYT_GARDEN_STOP = () => stop && stop();
 
   // ---------- For the log page ----------
-  // Your own word on a placed video: right, or it goes back to waiting and
+  // Your own word on a placed video: right, not for me, or it goes back to waiting and
   // isn't put there again. Not sure: it stays, and you aren't asked again.
   async function check(id, answer) {
     const key = G.PLACE + id;
     const p = (await store.get([key]))[key];
-    if (!p || !p.s || !["right", "wrong", "unsure"].includes(answer)) return { ok: false };
-    await store.set({ [key]: answer !== "wrong" ? { ...p, [answer]: true } : { near: p.near, with: p.with, s: null, wrong: p.s } });
+    if (!p || !p.s || !["right", "wrong", "unsure", "skip"].includes(answer)) return { ok: false };
+    // "Not for me" says nothing about the sorting: the video just stays off.
+    if (answer === "skip") await store.set({ [key]: { ...p, s: null, ch: null, skip: p.s } });
+    else await store.set({ [key]: answer !== "wrong" ? { ...p, [answer]: true } : { near: p.near, with: p.with, kind: p.kind, s: null, wrong: p.s } });
     return { ok: true };
   }
+  // Your answers about videos placed since Sage is asked for the kind.
+  const answered = (g) => [...g.places.values()].filter((p) => p.kind !== undefined && (p.right || p.wrong || p.unsure));
   // Numbers only, they go into the saved log too: no titles, no names.
   function totals(g) {
     const places = [...g.places].filter(([id]) => g.videos.has(id)).map(([, p]) => p);
     const placed = places.filter((p) => p.s);
     const right = placed.filter((p) => p.right).length + g.gone.right;
-    return { model: installed.at ? installed.ok : null, good: g.videos.size, read: g.vecs.size, placed: placed.length, waiting: places.length - placed.length, subjects: g.subjects.length, inChapters: placed.filter((p) => p.ch).length, buds: g.subjects.reduce((n, s) => n + (s.buds || []).length, 0), right, unsure: placed.filter((p) => p.unsure && !p.right).length, checked: placed.filter((p) => p.right).length + places.filter((p) => p.wrong).length + g.gone.checked, before: g.state.before || null };
+    const since = answered(g);
+    return { model: installed.at ? installed.ok : null, good: g.videos.size, read: g.vecs.size, placed: placed.length, waiting: places.length - placed.length, subjects: g.subjects.length, inChapters: placed.filter((p) => p.ch).length, buds: g.subjects.reduce((n, s) => n + (s.buds || []).length, 0), right, unsure: placed.filter((p) => p.unsure && !p.right).length, checked: placed.filter((p) => p.right).length + places.filter((p) => p.wrong).length + g.gone.checked, before: g.state.before || null, since: { right: since.filter((p) => p.right).length, checked: since.filter((p) => p.right || p.wrong).length } };
   }
   const CHECK_AT_ONCE = 10;
   // With names and titles, for the page itself.
-  async function list() {
+  // Ten answers are enough to see how well it does. more: you want to go on.
+  async function list(more = 0) {
     const g = await look();
     const placed = [...g.places].filter(([id, p]) => p.s && g.videos.has(id));
     const name = new Map(g.subjects.map((s) => [s.id, s.name]));
     // Not the newest: those are often from one subject. By id is as good as by chance.
-    const open = placed.filter(([, p]) => !p.right && !p.unsure).sort(([a], [b]) => (a < b ? -1 : 1));
+    // Those that still get a second look aren't shown.
+    const left = Math.max(0, CHECK_AT_ONCE * (more + 1) - answered(g).length);
+    const open = placed.filter(([, p]) => !p.right && !p.unsure && p.kind !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
     return {
       subjects: g.subjects.map((s) => ({ name: s.name, about: s.about, videos: placed.filter(([, p]) => p.s === s.id).length, chapters: (s.chapters || []).map((c) => ({ q: c.q, videos: placed.filter(([, p]) => p.s === s.id && p.ch === c.id).length, buds: (s.buds || []).filter((b) => b.ch === c.id).map((b) => b.name) })), buds: (s.buds || []).filter((b) => !b.ch).map((b) => b.name) })),
-      check: open.slice(0, CHECK_AT_ONCE).map(([id, p]) => ({ id, title: g.videos.get(id).title, channel: g.videos.get(id).channel, subject: name.get(p.s), chapter: ((g.subjects.find((s) => s.id === p.s).chapters || []).find((c) => c.id === p.ch) || {}).q || null })),
+      enough: open.length > 0 && !left,
+      check: open.slice(0, Math.min(CHECK_AT_ONCE, left)).map(([id, p]) => ({ id, title: g.videos.get(id).title, channel: g.videos.get(id).channel, themes: g.videos.get(id).themes, parts: (g.videos.get(id).parts || []).length, subject: name.get(p.s), chapter: ((g.subjects.find((s) => s.id === p.s).chapters || []).find((c) => c.id === p.ch) || {}).q || null })),
     };
   }
   globalThis.BYT_GARDEN_LOG = { check, list, totals: async () => totals(await look()) };

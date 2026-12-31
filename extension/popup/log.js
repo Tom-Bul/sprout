@@ -195,6 +195,7 @@ function renderDescriptions() {
   $("descRows").replaceChildren(...rows.map(([name, show]) => el("tr", null, td(name), td(show(all)), td(show(good)))));
 }
 
+let gardenMore = 0; // how often you asked for ten more
 async function renderGarden() {
   const g = current.garden;
   $("garden").hidden = !(g && g.read);
@@ -207,16 +208,18 @@ async function renderGarden() {
     `${g.buds} ${g.buds === 1 ? "bud" : "buds"}`,
     g.checked ? `right: ${g.right} of the ${g.checked} you checked (${Math.round((g.right / g.checked) * 100)}%)` : "none checked by you yet",
     g.before && g.before.checked ? `before the subjects got broader names: right: ${g.before.right} of ${g.before.checked}` : null,
+    g.since && g.since.checked ? `since the newest rules: right: ${g.since.right} of ${g.since.checked}` : null,
     g.unsure ? `you weren't sure: ${g.unsure}` : null,
   ].filter(Boolean).join(" · ");
-  const list = await browser.runtime.sendMessage({ type: "gardenList" }).catch(() => null);
+  const list = await browser.runtime.sendMessage({ type: "gardenList", more: gardenMore }).catch(() => null);
   if (!list) return;
   $("gardenSubjects").replaceChildren(...list.subjects.flatMap((s) => [
     el("tr", null, td(s.name), td(s.about), td(s.videos)),
     ...s.chapters.map((c) => el("tr", { className: "chapter" }, td(""), td(c.q + (c.buds.length ? ` (buds: ${c.buds.join(", ")})` : "")), td(c.videos))),
     ...(s.buds.length ? [el("tr", { className: "chapter" }, td(""), td(`Buds outside a chapter: ${s.buds.join(", ")}`), td(""))] : []),
   ]));
-  $("gardenCheck").hidden = !list.check.length;
+  $("gardenCheck").hidden = $("gardenHint").hidden = !list.check.length;
+  $("gardenEnough").hidden = !list.enough;
   // The same videos: left alone, or a button would vanish under the pointer.
   const now = list.check.map((v) => v.id + v.subject + v.chapter).join();
   if ($("gardenRows").dataset.shown === now) return;
@@ -236,9 +239,9 @@ async function renderGarden() {
     const pic = link(v, el("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`, alt: "", width: 160, height: 90 }));
     pic.tabIndex = -1; // the title is the same link
     const tr = el("tr", null,
-      el("td", null, el("div", { className: "video" }, pic, el("div", null, link(v, v.title), v.channel ? el("div", { className: "muted" }, v.channel) : ""))),
-      td(v.chapter ? `${v.subject}: ${v.chapter}` : v.subject),
-      el("td", { className: "answers" }, button(v, "right", "Right"), " ", button(v, "wrong", "Wrong"), " ", button(v, "unsure", "Not sure"))
+      el("td", null, el("div", { className: "video" }, pic, el("div", null, link(v, v.title), v.channel ? el("div", { className: "muted" }, v.channel) : "", v.themes.length ? el("div", { className: "muted" }, `About: ${v.themes.join(", ")}`) : "", v.parts > 1 ? el("div", { className: "muted" }, `A series of ${v.parts} videos, starting with this one`) : ""))),
+      el("td", null, el("strong", null, v.subject), v.chapter ? el("div", { className: "muted" }, `Chapter: ${v.chapter}`) : ""),
+      el("td", { className: "answers" }, button(v, "right", "Right"), " ", button(v, "wrong", "Wrong"), " ", button(v, "unsure", "Not sure"), " ", button(v, "skip", "Not for me"))
     );
     tr.dataset.row = v.id + v.subject + v.chapter;
     return tr;
@@ -354,3 +357,7 @@ $("save").addEventListener("click", async () => {
 
 load();
 setInterval(load, 5000);
+$("gardenMore").addEventListener("click", () => {
+  gardenMore++;
+  renderGarden();
+});

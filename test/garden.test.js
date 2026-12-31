@@ -194,3 +194,36 @@ test("a plant has plenty with three unopened videos in the chapter that's next",
   const third = { ...subject, id: "s3", t: 3 };
   assert.deepStrictEqual(G.hungry([subject, other, third], { s1: [v("c1", seen(5))], s2: [v("c1", seen(9))], s3: plenty }), { s1: 1, s2: 2 });
 });
+
+test("parts of a series are found by their titles, and what only has a number isn't", () => {
+  const v = (id, title, channel = "C") => ({ id, title, channel });
+  const run = (list) => { const { whole, off } = G.series(list); return [[...whole.values()], [...off]]; };
+  assert.deepStrictEqual(run([v("b", "Sails | Boats explained, part 3"), v("a", "Oars | Boats Explained, part 1")]), [[["a", "b"]], []]);
+  assert.deepStrictEqual(run([v("a", "Knots - Lecture 2: Ropes"), v("b", "Knots [PART II // 2020]")]), [[], ["a", "b"]]);
+  assert.deepStrictEqual(run([v("a", "Boats Part 1"), v("b", "Boats Part 2", "Other")]), [[], ["b"]]);
+  // Films, and words after the number.
+  assert.deepStrictEqual(run([v("a", "Boat: Part Three explained"), v("b", "Boat Part 3 is better than you think")]), [[], []]);
+  // Bare numbers: only from three on, and never a podcast or updates.
+  const three = (t) => [1, 2, 4].map((n) => v(`n${n}`, t.replace("N", n)));
+  assert.deepStrictEqual(run(three("Knots #N: a rope")), [[["n1", "n2", "n4"]], []]);
+  assert.deepStrictEqual(run(three("Knots #N: a rope").slice(0, 2)), [[], []]);
+  for (const t of ["The Boat Podcast #N", "My boat | Devlog #N", "Boat Show Ep. N"]) assert.deepStrictEqual(run(three(t)), [[], []]);
+});
+
+test("a talk show episode that only names its guest is recognised, a topic isn't", () => {
+  assert.deepStrictEqual(["The Boat Experience #12 - Ann Oar", "Boat Podcast #3 | Ann Oar & Bo Sail", "Ann Oar: Boats, Sails, and Rope | Boat Podcast #3", "Boat Show 7 - The history of ropes", "Ann Oar"].map(G.guestOf), ["Ann Oar", "Ann Oar & Bo Sail", null, null, null]);
+  const q = G.kindOf({ title: "The Boat Experience #12 - Ann Oar" });
+  assert.deepStrictEqual(["a", "b"].map((t) => G.welcome(q.read(answer(t)), { name: "Boats" })), [false, true]);
+});
+
+test("game development is only for videos that teach it", () => {
+  const read = (title) => G.fits({ title }, { id: "s1", name: "Game development", about: "b" }).read(answer("yes"));
+  assert.deepStrictEqual(["Boat Game Devlog 3", "Boat Game | Playtest", "How I made the waves | Devlog 3", "Why boats sink in games"].map(read), [G.NONE, G.NONE, "s1", "s1"]);
+});
+
+test("the story of a novel belongs with stories, not with a real subject", () => {
+  const read = (t) => G.kindOf({ title: "Boats" }).read(answer(t));
+  assert.deepStrictEqual(["a", "D", "b", "c.", "e", "f", "?"].map((t) => G.welcome(read(t), { name: "Space" })), [true, true, false, false, false, false, true]);
+  assert.ok(G.welcome(read("b"), { name: "Stories" }) && G.welcome(read("b"), { name: "film" }) && !G.welcome(read("c"), { name: "Stories" }));
+  assert.deepStrictEqual(["Literature", "Science Fiction", "Horror", "Narrative Analysis"].map((n) => G.onShelf(n).name), Array(4).fill("Stories"));
+});
