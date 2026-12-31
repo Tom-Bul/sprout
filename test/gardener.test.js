@@ -60,6 +60,8 @@ function start(local, { small = true, says = {}, playing = false, embedMs = 0 } 
       if (/^Subject: .*\nVideos:/.test(text)) return say("pick", text.split("\n").filter((l) => /^\d/.test(l) && l.includes(text.match(/^Subject: (\w+)s\./)[1])).map((l) => parseInt(l, 10)).join(", "));
       if (/^Put a YouTube video into one subject/.test(text)) return say("scout", (text.match(new RegExp(`^([a-z]) = ${user.match(/"(\w+)/)[1]}s:`, "m")) || [0, "x"])[1]);
       if (/^Subject: /.test(text)) return say("sage", "yes");
+      if (/^Someone is learning about/.test(text)) return say("path", `QUESTION: ${/just finished/.test(text) ? "What comes after?" : "How is it made?"}\nSTORY: You know the start.\nPART 1: Start | 1, 2\nPART 2: Middle | 3, 4\nPART 3: End | 5, 6`);
+      if (/^Someone wants to find out/.test(text)) return say("helps", "yes");
       if (/^What kind of YouTube video/.test(text)) return say("kind", "a");
       asked.push("other");
       const n = (user.match(/^v\d+:/gm) || []).length;
@@ -77,7 +79,7 @@ function start(local, { small = true, says = {}, playing = false, embedMs = 0 } 
       tabs: { sendMessage: async () => {} },
     },
   });
-  for (const f of ["account", "filter", "library", "quick", "musickind", "deeper", "other", "describe", "garden", "background", "gardener", "backup"]) {
+  for (const f of ["account", "filter", "library", "quick", "musickind", "deeper", "other", "describe", "garden", "chapters", "background", "gardener", "plants", "backup"]) {
     vm.runInContext(fs.readFileSync(path.join(SRC, `${f}.js`), "utf8"), context);
   }
   vm.runInContext("pump()", context);
@@ -527,4 +529,110 @@ test("a series is one thing: its first part is placed, and lone later parts stay
   await app.set({ "lib:Boat1": { ...local["lib:Boat1"], durationText: "1:30" } });
   const { garden } = await app.send({ type: "getLog" });
   assert.deepStrictEqual([garden.good, garden.placed], [21, 17]);
+});
+
+const plantOf = (local) => Object.keys(local).filter((k) => k.startsWith("pl:")).map((k) => local[k]).find((p) => p.t > 0);
+function channels(local, n = 3) {
+  Object.keys(local).filter((k) => k.startsWith("lib:")).forEach((k, i) => (local[k].channel = `C${i % n}`));
+  return local;
+}
+const watch = (id) => ({ [`watch:${id}`]: { id, opens: 1, played: 500, maxPos: 600, durationSec: 600, lastOpened: Date.now() } });
+
+test("from seeds to a ring: a plant grows from what was really watched", async () => {
+  const local = channels(library([24, 16]));
+  const app = start(local);
+  assert.strictEqual((await app.send({ type: "garden", brief: true })).any, false);
+  await until(() => Object.keys(local).filter((k) => k.startsWith("pl:") && local[k].next.length).length === 2);
+  await settled(app);
+  assert.strictEqual((await app.send({ type: "garden", brief: true })).any, true);
+  let g = await app.send({ type: "garden" });
+  assert.strictEqual(g.plants.length, 0);
+  assert.strictEqual(g.seeds.filter((s) => s.ready && s.q === "How is it made?").length, 2);
+  const id = g.seeds[0].id;
+  g = await app.send({ type: "gardenDo", do: "plant", id });
+  assert.ok(g.done);
+  const ch = () => g.plants[0].chapters.find((c) => c.state === "growing");
+  const first = ch().next;
+  assert.strictEqual(g.plants[0].chapters[0].leaves, 0);
+  await app.set({ [`watch:${first}`]: { ...watch(first)[`watch:${first}`], played: 20 } }); // skipped to the end
+  g = await app.send({ type: "garden" });
+  assert.strictEqual(ch().leaves, 0);
+  await app.set(watch(first));
+  g = await app.send({ type: "garden" });
+  assert.strictEqual(ch().leaves, 1);
+  assert.notStrictEqual(ch().next, first);
+  // Meanwhile a next chapter is written, with other videos.
+  await until(() => plantOf(local).next.length >= 1, 2000);
+  await settled(app);
+  const own = Object.keys(plantOf(local).chapters[0].vids);
+  for (const n of plantOf(local).next) assert.ok(!Object.keys(n.vids).some((v) => own.includes(v)));
+  g = await app.send({ type: "gardenDo", do: "finish", id, ch: ch().id });
+  assert.strictEqual(g.plants[0].chapters[0].rings, 1);
+  g = await app.send({ type: "gardenDo", do: "pick", id, ch: g.plants[0].next[0].id });
+  assert.ok(g.done);
+  assert.strictEqual(ch().from, g.plants[0].chapters[0].id);
+  assert.strictEqual(ch().story, "You know the start.");
+  // Clicked twice, or in another tab: nothing happens.
+  assert.strictEqual((await app.send({ type: "gardenDo", do: "finish", id, ch: "gone" })).done, false);
+  assert.strictEqual((await app.send({ type: "gardenDo", do: "constructor", id })).ok, false);
+});
+test("Not for me takes a video out of the garden, and Undo brings it back", async () => {
+  const local = channels(library([18]));
+  const app = start(local);
+  await until(() => Object.keys(local).some((k) => k.startsWith("pl:") && local[k].next.length));
+  await settled(app);
+  let g = await app.send({ type: "garden" });
+  const id = g.seeds[0].id;
+  g = await app.send({ type: "gardenDo", do: "plant", id });
+  const ch = g.plants[0].chapters[0];
+  const video = ch.next;
+  g = await app.send({ type: "gardenDo", do: "skipVideo", id, ch: ch.id, video });
+  assert.ok(!g.plants[0].chapters[0].parts.some((p) => p.videos.some((v) => v.id === video)));
+  assert.strictEqual(local[`gp:${video}`].s, null);
+  assert.ok(local[`gp:${video}`].skip);
+  g = await app.send({ type: "gardenDo", do: "unskipVideo", id, ch: ch.id, video });
+  assert.strictEqual(g.plants[0].chapters[0].next, video);
+  assert.strictEqual(local[`gp:${video}`].s, id);
+  assert.ok(!local[`gp:${video}`].skip);
+});
+test("a question that waits gets the new videos that help, and only those", async () => {
+  const local = channels(library([16]));
+  const app = start(local, { says: { helps: (_, user) => (/number (16|18|20)/.test(user) || /number \d"/.test(user) || /number 1[0-5]/.test(user) ? "yes" : "no") } });
+  await until(() => Object.keys(local).some((k) => k.startsWith("pl:") && local[k].next.length));
+  await settled(app);
+  let g = await app.send({ type: "garden" });
+  const id = g.seeds[0].id;
+  g = await app.send({ type: "gardenDo", do: "plant", id });
+  g = await app.send({ type: "gardenDo", do: "wait", id, ch: g.plants[0].chapters[0].id });
+  await settled(app);
+  const more = Object.fromEntries(Object.entries(channels(library([40]))).filter(([k]) => +k.match(/\d+$/)[0] >= 16));
+  await app.set(more);
+  app.run("scheduleReview(0)");
+  await until(() => plantOf(local).chapters[0].found && plantOf(local).chapters[0].found.length > 0);
+  await settled(app);
+  g = await app.send({ type: "garden" });
+  const waiting = g.plants[0].chapters.find((c) => c.state === "waiting");
+  assert.ok(waiting.found.length <= 3 && waiting.found.every((v) => /Boat(16|18|20)$/.test(v.id)));
+  g = await app.send({ type: "gardenDo", do: "resume", id, ch: waiting.id });
+  assert.strictEqual(g.plants[0].chapters.find((c) => c.id === waiting.id).state, "growing");
+});
+test("plants are in the backup, and come back without losing the ones here", async () => {
+  const local = channels(library([18]));
+  const app = start(local);
+  await until(() => Object.keys(local).some((k) => k.startsWith("pl:") && local[k].next.length));
+  await settled(app);
+  const g = await app.send({ type: "garden" });
+  await app.send({ type: "gardenDo", do: "plant", id: g.seeds[0].id });
+  const data = structuredClone(Object.fromEntries(Object.entries(local).filter(([k]) => app.run("keepInBackup")(k))));
+  assert.ok(Object.keys(data).some((k) => k.startsWith("pl:")));
+  const fresh = {};
+  const other = start(fresh);
+  await other.run("importBackupData")(data);
+  assert.strictEqual(plantOf(fresh).chapters.length, 1);
+  assert.strictEqual((await other.send({ type: "garden", brief: true })).any, true);
+  // Only a seed here: the plant from the backup takes its place.
+  const key = Object.keys(data).find((k) => k.startsWith("pl:"));
+  const seeded = { [key]: { ...data[key], t: 0, chapters: [] } };
+  await start(seeded).run("importBackupData")(data);
+  assert.strictEqual(plantOf(seeded).chapters.length, 1);
 });

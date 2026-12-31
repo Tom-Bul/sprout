@@ -575,7 +575,7 @@
     return null;
   }
 
-  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, isLong, NONE, MOST, describe, pack, unpack, likeness, groups, nearLists, agreed, which, fits, kindOf, guestOf, welcome, series, NAMING, SHELVES, aboutOf, onShelf, sameName, shelf, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, watched, hasPlenty, hungry };
+  const api = { ask, said, line, shuffle, MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, isLong, NONE, MOST, describe, pack, unpack, likeness, groups, nearLists, agreed, which, fits, kindOf, guestOf, welcome, series, NAMING, SHELVES, aboutOf, onShelf, sameName, shelf, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, watched, hasPlenty, hungry };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BYT_GARDEN = api;
 })(globalThis);

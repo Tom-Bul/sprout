@@ -1,4 +1,4 @@
-/* global BYT_GARDEN, F, L, NO_ROOM, REVIEW_REST_MS, REVIEW_TIMING, SAGE_REST_MS, deepQueue, getModel, getReview, lastPlaying, libraryItems, loadedModel:writable, log, pump, reviewInstalled, reviewModelInstalled, reviewSkip, running:writable, runningDeep:writable, sageRestsUntil:writable, scheduleReview, store, useModel, waiting, wantsDeep, wantsReview, memory */
+/* global BYT_GARDEN, BYT_PLANTS, F, L, NO_ROOM, REVIEW_REST_MS, REVIEW_TIMING, SAGE_REST_MS, deepQueue, getModel, getReview, lastPlaying, libraryItems, loadedModel:writable, log, pump, reviewInstalled, reviewModelInstalled, reviewSkip, running:writable, runningDeep:writable, sageRestsUntil:writable, scheduleReview, store, useModel, waiting, wantsDeep, wantsReview, memory */
 // Sorts the good videos into the garden's subjects when the AI has nothing
 // else to do. Shows nothing yet, except totals on the log page. Tom's Mac has
 // little memory to spare (test of 2026-12-30: 4 to 6 GB swapped out), so:
@@ -412,6 +412,9 @@
     log({ type: "garden-bud", videos: ids.length, named: !!name, totalMs: Date.now() - at });
   }
   async function nextInside(g, scout, sage) {
+    // Your plants and the seeds' first chapters (plants.js).
+    const path = globalThis.BYT_PLANTS && (await BYT_PLANTS.next(g, sage));
+    if (path) return path;
     const plants = g.subjects.map((s) => ({ s, own: inSubject(g, s) }));
     const bare = plants.find(({ s, own }) => !s.chapters && own.length >= CHAPTERS_FROM && grown(own.length, s.chaptersTried));
     if (bare) return (signal) => writeChapters(bare.s, bare.own, sage, signal);
@@ -584,5 +587,6 @@
       check: open.slice(0, Math.min(CHECK_AT_ONCE, left)).map(([id, p]) => ({ id, title: g.videos.get(id).title, channel: g.videos.get(id).channel, themes: g.videos.get(id).themes, parts: (g.videos.get(id).parts || []).length, subject: name.get(p.s), chapter: ((g.subjects.find((s) => s.id === p.s).chapters || []).find((c) => c.id === p.ch) || {}).q || null })),
     };
   }
+  globalThis.BYT_GARDENER = { look, inSubject, request, setState, check };
   globalThis.BYT_GARDEN_LOG = { check, list, totals: async () => totals(await look()) };
 })();

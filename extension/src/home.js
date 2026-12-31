@@ -9,7 +9,7 @@
     hiddenByYou, score, goalsOf, sinceOk, sinceStart, byShown, watchedShare, isWatched, h, load,
     loadShared, inArchive, useSource, everyoneOn, cap, sinceSwitch, timeWords, goalStrip, homeView, notJoined,
     onlyYou, sharing, libraryView, icon, onResults, resultsPage, onWatch, WATCH_BADGE, NEXT_CHIPS,
-    watchPage, trailBar,
+    watchPage, trailBar, loadGarden, gardenView, PLANT_ICON,
   } = home;
 
   // ---------- Page frame ----------
@@ -143,6 +143,7 @@
     saveState();
     if (newSource && source === "everyone") await loadShared(false);
     if (newSource) useSource();
+    if (view === "garden") await loadGarden();
     renderTop();
   }
   function islandNav() {
@@ -154,7 +155,7 @@
       return;
     }
     // On a video or in search none of them is where you are.
-    const where = away ? "" : state.view === "library" ? "library" : state.source === "everyone" && home.shareOk ? "everyone" : "mine";
+    const where = away ? "" : state.view === "garden" ? "garden" : state.view === "library" ? "library" : state.source === "everyone" && home.shareOk ? "everyone" : "mine";
     const btn = (key, label, paths, onclick) => {
       const b = h("button", { type: "button", className: `byt-home-tab${where === key ? " on" : ""}`, "aria-pressed": String(where === key), title: label, onclick }, icon(paths), h("span", null, label));
       return b;
@@ -182,6 +183,8 @@
           btn("library", "Library", BOOKS, () => go(state.source, "library")),
         ]
       : [btn("mine", "Shelves", TILES, () => go("mine", "home")), btn("library", "Library", BOOKS, () => go("mine", "library"))];
+    // Once there's something to plant.
+    if (home.gardenThere) items.push(btn("garden", "Garden", PLANT_ICON, () => go(state.source, "garden")));
     if (!nav) {
       nav = h("nav", { id: ISLAND_ID, "aria-label": "Your Sprout page" });
       const mark = document.getElementById(BUTTON_ID);
@@ -319,6 +322,8 @@
     let root = document.getElementById(ROOT_ID);
     const active = onHome() && browse;
     document.documentElement.classList.toggle("byt-myhome", !!active);
+    const garden = active && state.view === "garden";
+    document.documentElement.classList.toggle("byt-garden", !!garden);
     darkText();
     if (!active) {
       if (root) root.remove();
@@ -333,7 +338,7 @@
     if (grid) grid.setAttribute("data-byt-harvest", "");
     const scrollY = window.scrollY;
     useSource(); // the archive has its own videos and goals
-    const fresh = h(
+    const fresh = garden ? h("div", { id: ROOT_ID }, gardenView()) : h(
       "div",
       { id: ROOT_ID },
       topBar(),

@@ -1,0 +1,462 @@
+/* The Garden page (home-garden.js). Dark in both of YouTube's themes, like the
+   rest of the Sprout page; its colours come from home.css. */
+html.byt-garden ytd-browse[page-subtype="home"] > :not(#byt-home) {
+  display: none !important; /* nothing to browse under it */
+}
+#byt-home .byt-g {
+  --serif: "Fraunces", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  max-width: 1500px;
+  margin: 0 auto;
+  font-size: 1.5rem;
+  line-height: 1.5;
+}
+#byt-home .byt-g.two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 460px);
+  gap: 28px;
+  align-items: start;
+}
+#byt-home .byt-g :is(h1, h2, h3, p, ul) {
+  margin: 0;
+  padding: 0;
+}
+#byt-home .byt-g ul {
+  list-style: none;
+}
+#byt-home .byt-g a {
+  color: inherit;
+  text-decoration: none;
+}
+#byt-home .byt-g button {
+  cursor: pointer;
+}
+#byt-home .byt-g :is(a, button, summary):focus-visible {
+  outline: 2px solid #6ee7a0;
+  outline-offset: 2px;
+}
+
+/* The drawing. */
+.byt-g-map {
+  position: sticky;
+  top: 90px;
+}
+.byt-g-svg {
+  display: block;
+  width: 100%;
+  height: calc(100vh - 130px);
+  min-height: 320px;
+  --px: 100;
+}
+.byt-g-plant,
+.byt-g-name {
+  cursor: pointer;
+  transition: opacity 0.3s;
+}
+.byt-g-plant.asleep {
+  opacity: 0.45;
+}
+.byt-g-plant.far,
+.byt-g-name.far {
+  opacity: 0.3;
+}
+.byt-g-plant path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.byt-g-plant .patch {
+  opacity: 0.07;
+}
+.byt-g-plant .patch path {
+  stroke: var(--c);
+  stroke-width: 38;
+}
+.byt-g-plant .stem {
+  stroke: color-mix(in srgb, var(--c) 72%, white);
+}
+.byt-g-plant .leaf,
+.byt-g-plant .bud,
+.byt-g-plant .tip {
+  fill: color-mix(in srgb, var(--c) 60%, white);
+}
+.byt-g-plant .ring {
+  fill: #08140f;
+  stroke: var(--c);
+  stroke-width: 1.4;
+}
+.byt-g-plant .ring + .ring {
+  fill: none;
+  stroke-width: 0.9;
+}
+.byt-g-plant .heart {
+  fill: color-mix(in srgb, var(--c) 30%, #5fae7f);
+}
+.byt-g-plant .heart-line {
+  stroke: #e8fff2;
+  stroke-width: 1;
+}
+.byt-g-name {
+  fill: #e8f5ee;
+  font: 500 calc(var(--px) * 0.15px) "Roboto", "Arial", sans-serif;
+  text-anchor: middle;
+}
+#byt-home .byt-g-all {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-shadow: inset 0 0 0 1px var(--byt-line);
+}
+
+/* The story. */
+.byt-g-panel {
+  padding: 22px 24px 18px;
+  border: 1px solid var(--byt-line);
+  border-radius: 20px;
+  background: rgba(8, 20, 15, 0.6);
+}
+.byt-g-crumb {
+  display: flex;
+  align-items: center;
+}
+#byt-home .byt-g-crumb h1 {
+  font-size: 1.4rem;
+  font-weight: 500;
+  color: var(--byt-muted);
+}
+.byt-g-dot {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--c);
+}
+#byt-home :is(.byt-g-q, .byt-g-empty h1) {
+  font-family: var(--serif);
+  font-size: 2.8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+#byt-home .byt-g-panel .byt-g-q {
+  margin-top: 10px;
+}
+#byt-home .byt-g-story {
+  margin-top: 10px;
+  color: #c9ddd3;
+}
+.byt-g-kick {
+  font-size: 1.2rem;
+  color: var(--byt-muted);
+}
+.byt-g-next {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 18px;
+  padding: 14px;
+  border-radius: 16px;
+  background: rgba(94, 224, 160, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(94, 224, 160, 0.28);
+}
+.byt-g-thumb {
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--byt-card);
+}
+.byt-g-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+#byt-home .byt-g-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.byt-g-line,
+.byt-g-what small,
+.byt-g-pick small {
+  display: block;
+  font-size: 1.3rem;
+  color: var(--byt-muted);
+}
+#byt-home .byt-g :is(a, button).byt-g-go {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 8px 20px;
+  border: 0;
+  border-radius: 999px;
+  background: #5ee0a0;
+  color: #08140f;
+  font-size: 1.4rem;
+  font-weight: 600;
+}
+#byt-home .byt-g :is(a, button).byt-g-go:hover {
+  background: #8ff0b8;
+}
+#byt-home .byt-g :is(a, button).byt-g-quiet {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--byt-muted);
+  font-size: 1.3rem;
+  white-space: nowrap;
+}
+#byt-home .byt-g :is(a, button).byt-g-quiet:hover {
+  background: var(--byt-chip);
+  color: var(--byt-text);
+}
+.byt-g-ripe {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--c);
+}
+.byt-g-part {
+  margin-top: 20px;
+}
+.byt-g-part header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#byt-home .byt-g h3 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: var(--byt-text);
+}
+.byt-g-part.skip h3 {
+  opacity: 0.55;
+}
+#byt-home .byt-g li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 5px 0;
+}
+.byt-g-what {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+.byt-g-what a {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #c9ddd3 !important;
+}
+.byt-g-what a:hover {
+  color: #fff !important;
+}
+.byt-g-leaf {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  margin-top: 4px;
+  border-radius: 0 100% 0 100%;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+.watched > .byt-g-leaf {
+  background: var(--c);
+  box-shadow: none;
+}
+#byt-home .byt-g-not {
+  opacity: 0;
+}
+#byt-home li:is(:hover, :focus-within) .byt-g-not {
+  opacity: 1;
+}
+@media (hover: none) {
+  #byt-home .byt-g-not {
+    opacity: 0.8;
+  }
+}
+.byt-g-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 16px 0 0 -10px;
+}
+#byt-home .byt-g-note {
+  margin-top: 8px;
+  font-size: 1.3rem;
+  color: var(--byt-muted);
+}
+.byt-g-wait {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+  border-radius: 16px;
+}
+.byt-g-wait.found {
+  border: 1px solid var(--c);
+}
+.byt-g-wait b {
+  font-family: var(--serif);
+  font-size: 1.8rem;
+  font-weight: 600;
+}
+.byt-g-wait .byt-g-ways {
+  margin-top: 6px;
+}
+.byt-g-past {
+  margin-top: 26px;
+}
+.byt-g-been summary {
+  padding: 5px 0;
+  cursor: pointer;
+  color: #c9ddd3;
+}
+.byt-g-been ul {
+  padding-left: 22px !important;
+}
+.byt-g-ring {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 9px;
+  border: 2px solid var(--c);
+  border-radius: 50%;
+}
+.byt-g-care {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 26px;
+  padding-top: 14px;
+  border-top: 1px solid var(--byt-line);
+}
+.byt-g-colours {
+  display: flex;
+  gap: 2px;
+  margin-right: auto;
+}
+#byt-home .byt-g-colours button {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 5px solid #08140f;
+  border-radius: 50%;
+  background-clip: padding-box;
+}
+#byt-home .byt-g-colours button.on {
+  border-width: 2px;
+}
+.byt-g-pick {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+#byt-home .byt-g-pick button {
+  padding: 14px 16px;
+  border: 1px solid var(--byt-line);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  text-align: left;
+}
+#byt-home .byt-g-pick button:hover {
+  border-color: rgba(94, 224, 160, 0.5);
+}
+.byt-g-pick b {
+  display: block;
+  font-weight: 600;
+}
+
+/* Empty ground and seeds. */
+.byt-g-empty {
+  max-width: 1080px;
+  margin: 0 auto;
+  text-align: center;
+}
+#byt-home .byt-g-empty h1 {
+  font-size: 3.6rem;
+}
+.byt-g-ground {
+  width: 260px;
+  fill: none;
+  stroke: #5ee0a0;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.byt-g-ground path:first-child {
+  stroke: rgba(255, 255, 255, 0.22);
+}
+.byt-g-seeds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 14px;
+  margin: 26px 0 18px;
+  text-align: left;
+}
+.byt-g-more .byt-g-seeds {
+  margin: 12px 0;
+}
+.byt-g-seeds article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 18px;
+  border: 1px solid var(--byt-line);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.04);
+}
+#byt-home .byt-g-seeds h3 {
+  font-size: 1.4rem;
+  font-weight: 500;
+  color: var(--byt-muted);
+}
+#byt-home .byt-g-seeds p {
+  flex: 1;
+  margin: 6px 0 4px;
+  font-family: var(--serif);
+  font-size: 1.9rem;
+  line-height: 1.3;
+}
+.byt-g-pick + .byt-g-note {
+  margin-top: 14px !important;
+}
+.byt-g-more {
+  margin-top: 20px;
+}
+.byt-g-more summary {
+  cursor: pointer;
+  color: var(--byt-accent);
+}
+
+@media (max-width: 1000px) {
+  #byt-home .byt-g.two {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .byt-g-map {
+    position: relative;
+    top: 0;
+  }
+  .byt-g-svg {
+    height: 42vh;
+    min-height: 240px;
+  }
+}
+@media (max-width: 520px) {
+  .byt-g-next {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .byt-g-plant,
+  .byt-g-name {
+    transition: none;
+  }
+}

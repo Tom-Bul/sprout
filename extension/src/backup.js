@@ -31,7 +31,7 @@ const backupFiles = (label, now, since) => {
   };
 };
 const BACKUP_EVERY_MS = 12 * 3600 * 1000;
-const keepInBackup = (k) => k.startsWith(`s${SCORE_VERSION}:`) || k === "share" || k === "shareSent" || /^(lib|watch|fb|block|mk|go|ds|gs|gp|ch\d+):/.test(k);
+const keepInBackup = (k) => k.startsWith(`s${SCORE_VERSION}:`) || k === "share" || k === "shareSent" || /^(lib|watch|fb|block|mk|go|ds|gs|gp|pl|ch\d+):/.test(k);
 let installInfo = { temporary: false, reason: null };
 if (browser.runtime.onInstalled) {
   browser.runtime.onInstalled.addListener((d) => {
@@ -303,11 +303,17 @@ async function importBackupData(data, newStart) {
       const a = all[k];
       out[k] = { ...v, ...a, maxPos: Math.max(a.maxPos || 0, v.maxPos || 0), opens: Math.max(a.opens || 0, v.opens || 0), done: !!(a.done || v.done) };
       count(k, "alreadyHere");
+    } else if (k.startsWith("pl:") && all[k]) {
+      // Both have the plant, or here it's only a seed: every chapter stays.
+      const both = BYT_CHAPTERS.joined(BYT_CHAPTERS.whole(all[k]), BYT_CHAPTERS.whole(v));
+      if (both) out[k] = both;
+      count(k, "alreadyHere");
     } else if (!all[k]) {
       out[k] = v;
       count(k, "restored");
     } else count(k, "alreadyHere");
   }
+  if (Object.keys(out).some((k) => /^(gs|pl):/.test(k))) out.garden = { ...(all.garden || {}), page: true }; // the Garden page has something to show
   if (!newStart) out.backupMainOk = true; // restored: the main backup file may be updated again
   await store.set(out);
   if (Object.keys(scores).length) await writeCache(scores);

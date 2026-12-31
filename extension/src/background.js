@@ -2795,6 +2795,8 @@ BYT_ACCOUNT.listen((msg, sender) => {
       version: browser.runtime.getManifest().version,
     }));
   }
+  if (msg && msg.type === "garden") return msg.brief ? BYT_PLANTS.any() : BYT_PLANTS.view();
+  if (msg && msg.type === "gardenDo") return BYT_PLANTS.act(msg);
   if (msg && msg.type === "gardenList") return BYT_GARDEN_LOG.list(msg.more || 0);
   if (msg && msg.type === "gardenCheck") return BYT_GARDEN_LOG.check(msg.id, msg.answer);
   if (msg && msg.type === "clearLog") {

@@ -5,10 +5,11 @@
 // usual, so every visit still brings in fresh videos to score.
 // Data comes from the background's "library" message (see library.js).
 //
-// It's four files, loaded in this order (one until 2026-12-26):
+// It's five files, loaded in this order (one until 2026-12-26):
 //   home-base.js     what they share: settings, videos, small helpers
 //   home-shelves.js  cards, the shelves of the home page, the library
 //   home-video.js    search results, the video page, Go deeper
+//   home-garden.js   the Garden page (its drawing: plantdraw.js)
 //   home.js          the bar on top, the Sprout switch, music, the start
 // Each puts what the others use on BYT_HOME (the list at its end). What
 // can change, like home.settings, is always read from there. A file takes
@@ -332,7 +333,7 @@ const BYT_HOME = {};
         home.mine.goals = (themes && Array.isArray(themes.themes) ? themes.themes : []).filter((g) => g && g.theme);
         home.mine.archived = (answer && answer.archived) || 0;
         if (!home.mine.archived && state.filter === "archive") Object.assign(state, { filter: "all", hideWatched: true });
-        await Promise.all([loadShared(force), inArchive() ? loadArchive(true) : null]);
+        await Promise.all([loadShared(force), inArchive() ? loadArchive(true) : null, home.loadGarden()]);
         useSource();
         tidyPick();
         home.loadedAt = Date.now();
