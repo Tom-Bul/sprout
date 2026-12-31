@@ -1,4 +1,4 @@
-/* global BYT_GARDEN, F, L, NO_ROOM, REVIEW_REST_MS, REVIEW_TIMING, SAGE_REST_MS, deepQueue, getModel, getReview, lastPlaying, libraryItems, loadedModel:writable, log, pump, reviewInstalled, reviewModelInstalled, running:writable, runningDeep:writable, sageRestsUntil:writable, scheduleReview, store, useModel, waiting */
+/* global BYT_GARDEN, F, L, NO_ROOM, REVIEW_REST_MS, REVIEW_TIMING, SAGE_REST_MS, deepQueue, getModel, getReview, lastPlaying, libraryItems, loadedModel:writable, log, pump, reviewInstalled, reviewModelInstalled, reviewSkip, running:writable, runningDeep:writable, sageRestsUntil:writable, scheduleReview, store, useModel, waiting, wantsDeep, wantsReview, memory */
 // Sorts the good videos into the garden's subjects when the AI has nothing
 // else to do. Shows nothing yet, except totals on the log page. Tom's Mac has
 // little memory to spare (test of 2026-12-30: 4 to 6 GB swapped out), so:
@@ -17,12 +17,13 @@
   let installed = { ok: false, at: 0 };
   let restUntil = 0;
   let busy = false;
+  let stop = null; // ends the piece of work that's running
 
   async function smallModel() {
     if (Date.now() - installed.at < (installed.ok ? 10 * 60000 : 60000)) return installed.ok;
     let ok = false;
     try {
-      const res = await fetch(`${F.OLLAMA_URL}/api/tags`);
+      const res = await fetch(`${F.OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(5000) });
       const { models } = res.ok ? await res.json() : {};
       ok = (models || []).some((m) => (m.name || m.model) === G.MODEL);
     } catch (e) {
@@ -43,28 +44,76 @@
     return res.json();
   }
 
+  // A damaged record (a full disk, a file edited by hand) loses its broken
+  // part, and that part is made again.
+  const listOf = (x, ok) => (Array.isArray(x) ? x.filter(ok) : []);
+  const isId = (x) => typeof x === "string";
+  const isIds = (x) => Array.isArray(x) && x.every(isId);
+  const named = (x) => !!x && isId(x.id) && isId(x.name);
+  function whole(s) {
+    const chapters = listOf(s.chapters, (c) => c && isId(c.id) && isId(c.q));
+    return { ...s, core: listOf(s.core, isId), chapters: chapters.length ? chapters : undefined, buds: listOf(s.buds, (b) => named(b) && isIds(b.ids)), budsRefused: listOf(s.budsRefused, isIds) };
+  }
+
   // Everything the sorting knows, read afresh for each batch: marks, new
   // scores and restores in between count at once.
   async function look() {
     const items = (await libraryItems()).filter((i) => i.title && L.isGood(i.verdict) && !L.tender(i));
     const all = await store.get(null);
     const videos = new Map(items.map((i) => [i.id, { id: i.id, title: i.title, channel: i.channel, durationText: i.durationText, durationSec: i.durationSec, themes: i.verdict.themes || [], watch: i.watch, checked: !!(i.verdict.refined || i.verdict.user) }]));
-    const subjects = Object.entries(all).filter(([k, s]) => k.startsWith(G.SUBJECT) && s && s.id && s.name).map(([, s]) => s).sort((a, b) => a.t - b.t);
+    const subjects = Object.entries(all).filter(([k, s]) => k.startsWith(G.SUBJECT) && named(s)).map(([, s]) => whole(s)).sort((a, b) => a.t - b.t)
+      // A backup restored into a sorted library can bring a subject that's
+      // here already: the older one stays, and its videos are asked again.
+      .filter((s, i, list) => list.findIndex((o) => o.name.toLowerCase() === s.name.toLowerCase()) === i);
     const known = new Set(subjects.map((s) => s.id));
     const vecs = new Map();
     const reread = new Set();
     const places = new Map();
     const core = new Map();
-    for (const s of subjects) for (const id of s.core || []) core.set(id, s.id);
+    for (const s of subjects) for (const id of s.core) core.set(id, s.id);
     for (const id of videos.keys()) {
       const v = all[G.VEC + id];
-      if (v && v.v) vecs.set(id, v.v);
-      if (v && v.v && !v.themes && videos.get(id).themes.length) reread.add(id); // a full check named its themes since
+      if (v && isId(v.v)) vecs.set(id, v);
+      if (v && isId(v.v) && !v.themes && videos.get(id).themes.length) reread.add(id); // a full check named its themes since
       const p = all[G.PLACE + id];
-      if (p && !(p.s && !known.has(p.s))) places.set(id, p);
+      if (p && typeof p === "object" && !(p.s && !known.has(p.s))) places.set(id, p);
     }
     const state = { readAt: 0, grouped: 0, refused: [], ...(all.garden || {}) };
-    return { videos, subjects, vecs, reread, places, core, state };
+    state.refused = listOf(state.refused, (r) => r && isIds(r.ids) && r.n > 0);
+    // Lists of videos that aren't in the sorting now: they'd be out of date
+    // once such a video is back.
+    const away = Object.keys(all).filter((k) => k.startsWith(G.VEC) && all[k] && all[k].near && !vecs.has(k.slice(G.VEC.length)));
+    return { videos, subjects, vecs, reread, places, core, state, away };
+  }
+
+  // The same, with near: what each video's five nearest belong to. Those five
+  // are kept with its numbers (gv:<video>.near), or comparing all videos with
+  // each other would take many seconds each time. One at a time.
+  let comparing = Promise.resolve();
+  function lookNear() {
+    const mine = comparing.then(async () => {
+      const g = await look();
+      const near = new Map();
+      for (const [id, v] of g.vecs) if (Array.isArray(v.near) && v.near.every((n) => Array.isArray(n) && isId(n[0]) && Number.isFinite(n[1]))) near.set(id, v.near.map((n) => [...n]));
+      const changed = await G.nearLists([...g.vecs.keys()], near, (id) => G.unpack(g.vecs.get(id).v), breathe);
+      const keys = [...[...changed].map((id) => G.VEC + id), ...g.away];
+      if (keys.length) {
+        const now = await store.get(keys);
+        const out = {};
+        for (const [k, v] of Object.entries(now)) {
+          const id = k.slice(G.VEC.length);
+          if (!v) continue; // forgotten meanwhile
+          if (!changed.has(id)) out[k] = { ...v, near: undefined };
+          else if (v.t === g.vecs.get(id).t) out[k] = { ...v, near: near.get(id) }; // or read again meanwhile
+        }
+        await store.set(out);
+      }
+      const label = (id) => (g.places.get(id) || {}).s || g.core.get(id) || G.NONE;
+      g.near = (id) => G.agreed(near.get(id).map(([o]) => label(o)));
+      return g;
+    });
+    comparing = mine.catch(() => {});
+    return mine;
   }
   const withSubjects = (subjects) => subjects.map((s) => s.id).join();
   const setState = async (change) => store.set({ garden: { ...((await store.get({ garden: {} })).garden || {}), ...change } });
@@ -92,7 +141,7 @@
   // Groups big enough for a subject, among the videos that have none.
   async function newGroups({ vecs, places, core, state }) {
     const ids = [...vecs.keys()].filter((id) => !core.has(id) && !(places.get(id) || {}).s);
-    const found = await G.groups(ids.map((id) => G.unpack(vecs.get(id))), G.ALIKE, breathe);
+    const found = await G.groups(ids.map((id) => G.unpack(vecs.get(id).v)), G.ALIKE, breathe);
     // One that Sage couldn't name waits until it has grown by a third.
     const refused = (g) => state.refused.some((r) => g.length < r.n * 1.33 && g.filter((id) => r.ids.includes(id)).length > g.length / 2);
     return found.filter((g) => g.length >= G.ENOUGH).map((g) => g.map((i) => ids[i])).filter((g) => !refused(g));
@@ -113,22 +162,19 @@
   // ---------- 3. Which subject a video belongs to ----------
   // First the videos most like it, which costs nothing, then Scout where they
   // agree on a subject, then Sage where Scout says the same.
-  async function toVote({ vecs, subjects, places, core }) {
+  function toVote({ vecs, subjects, places, near: nearOf }) {
     if (!subjects.length) return { scout: [], sage: [] };
     const now = withSubjects(subjects);
-    const all = [...vecs].map(([id, v]) => ({ id, vec: G.unpack(v), s: (places.get(id) || {}).s || core.get(id) || G.NONE }));
     const scout = [];
     const sage = [];
-    let n = 0;
-    for (const o of all) {
-      const p = places.get(o.id);
+    for (const id of vecs.keys()) {
+      const p = places.get(id);
       if (p && p.s) continue;
-      const near = G.nearest(o.vec, all.filter((x) => x !== o));
-      if (p && p.wrong === near) continue; // you said so
-      if (++n % 40 === 0) await breathe();
+      const near = nearOf(id);
       if (near === G.NONE) continue;
-      if (!p || p.with !== now || p.near !== near) scout.push({ id: o.id, near });
-      else if (p.scout === near && p.sage === undefined) sage.push({ id: o.id, near });
+      if (p && p.wrong === near) continue; // you said so
+      if (!p || p.with !== now || p.near !== near) scout.push({ id, near });
+      else if (p.scout === near && p.sage === undefined) sage.push({ id, near });
     }
     sage.sort((a, b) => (a.near < b.near ? -1 : a.near > b.near ? 1 : 0)); // the same question in a row is read once
     return { scout, sage };
@@ -187,7 +233,7 @@
   const BUDS_IN_CHAPTER = 3;
   const mostly = (ids, others) => ids.filter((id) => others.includes(id)).length > ids.length / 2;
   function newBuds(s, own, vecs) {
-    const videos = own.filter((v) => vecs.has(v.id)).map((v) => ({ ...v, vec: G.unpack(vecs.get(v.id)) }));
+    const videos = own.filter((v) => vecs.has(v.id)).map((v) => ({ ...v, vec: G.unpack(vecs.get(v.id).v) }));
     const before = [...(s.buds || []).map((b) => b.ids), ...(s.budsRefused || [])];
     return G.budGroups(videos).map((g) => g.map((i) => videos[i].id)).filter((ids) => !before.some((b) => mostly(ids, b)));
   }
@@ -227,23 +273,24 @@
   // Tom, 2026-12-30: the garden's videos first, the main plants before the
   // rest, and none for a plant that has enough unopened ones. For videos
   // without a full check yet: { <video>: how much its plant wants it }.
+  // Those Sage or a full check will still take. The others (blocked by a rule,
+  // failed) would keep the rest of the videos waiting for ever.
+  const open = (id) => !reviewSkip.has(id) && (wantsReview(memory.get(id)) || wantsDeep(memory.get(id)));
   let wants = { key: null, map: new Map() };
   async function wanted() {
-    if (!(await smallModel()) || !(await getReview()).on) return new Map();
-    const g = await look();
+    const review = await getReview();
+    if (!review.on || !(await smallModel()) || !(await reviewModelInstalled(review.model))) return new Map();
+    const g = await lookNear();
     if (!g.subjects.length) return new Map();
-    const key = [withSubjects(g.subjects), g.vecs.size, [...g.places.values()].filter((p) => p.ch).length, [...g.videos.values()].filter((v) => v.checked).length, Math.floor(Date.now() / 600000)].join("|");
+    const key = [withSubjects(g.subjects), g.vecs.size, [...g.places.values()].filter((p) => p.ch).length, [...g.videos.values()].filter((v) => v.checked || !open(v.id)).length, Math.floor(Date.now() / 600000)].join("|");
     if (wants.key === key) return wants.map;
     const need = G.hungry(g.subjects, Object.fromEntries(g.subjects.map((s) => [s.id, inSubject(g, s)])));
-    const all = [...g.vecs].map(([id, v]) => ({ id, vec: G.unpack(v), s: (g.places.get(id) || {}).s || g.core.get(id) || G.NONE }));
     const map = new Map();
-    let n = 0;
-    for (const o of all) {
-      if (g.videos.get(o.id).checked) continue;
-      const p = g.places.get(o.id);
-      const s = (p && p.s) || G.nearest(o.vec, all.filter((x) => x !== o));
-      if (need[s] && !(p && p.wrong === s)) map.set(o.id, need[s]);
-      if (++n % 40 === 0) await breathe();
+    for (const id of g.vecs.keys()) {
+      if (g.videos.get(id).checked || !open(id)) continue;
+      const p = g.places.get(id);
+      const s = (p && p.s) || g.near(id);
+      if (need[s] && !(p && p.wrong === s)) map.set(id, need[s]);
     }
     wants = { key, map };
     return map;
@@ -252,7 +299,7 @@
 
   // The next piece of work, or null: (signal) => done.
   async function next(readOnly) {
-    const g = await look();
+    const g = await (readOnly ? look() : lookNear());
     const unread = [...g.videos.values()].filter((v) => !g.vecs.has(v.id) || g.reread.has(v.id));
     if (unread.length >= READ_WHEN || (unread.length && Date.now() - g.state.readAt > READ_AFTER_MS)) return (signal) => read(unread, signal);
     if (readOnly) return null;
@@ -260,7 +307,7 @@
     const scout = await getModel();
     if (!review.on || review.model === scout || Date.now() < sageRestsUntil || !(await reviewModelInstalled(review.model))) return null;
     const sage = reviewInstalled.name || review.model;
-    const todo = await toVote(g);
+    const todo = toVote(g);
     if (todo.scout.length) return (signal) => vote(todo.scout, "scout", scout, g, signal);
     if (todo.sage.length) return (signal) => vote(todo.sage, "sage", sage, g, signal);
     // Everything known is sorted: is there a new subject in what's left?
@@ -280,6 +327,7 @@
     if (Date.now() < restUntil) return false;
     busy = true;
     let work = null;
+    const asked = Date.now();
     try {
       if (!(await smallModel())) return false;
       const quiet = Date.now() - Math.max(lastPlaying, started);
@@ -295,6 +343,10 @@
       busy = false;
     }
     if (!work) return false;
+    if (lastPlaying > asked) {
+      if (!readOnly) scheduleReview(QUIET_MS); // a video started meanwhile
+      return false;
+    }
     if (running || waiting.length || deepQueue.size) {
       pump();
       return true;
@@ -302,6 +354,7 @@
     running = true;
     const abort = new AbortController();
     runningDeep = { abort, item: null };
+    stop = () => abort.abort();
     try {
       await work(abort.signal);
     } catch (e) {
@@ -312,6 +365,7 @@
         log({ type: "error", kind: "garden", error });
       }
     } finally {
+      stop = null;
       runningDeep = null;
       running = false;
       if (waiting.length || deepQueue.size) pump();
@@ -320,6 +374,8 @@
     return true;
   }
   globalThis.BYT_GARDEN_IDLE = gardenIdle;
+  // A video started playing: what's done so far is saved, the rest waits.
+  globalThis.BYT_GARDEN_STOP = () => stop && stop();
 
   // ---------- For the log page ----------
   // Your own word on a placed video: right, or it goes back to waiting and

@@ -219,3 +219,57 @@ test("the garden's videos are what Sage checks first, except for a plant with pl
   app.run("pageBudget.others = 29");
   assert.strictEqual(await app.run('pagesLeft("Boat1")'), 120);
 });
+
+test("a video that starts playing ends the piece of work", async () => {
+  const local = library([80, 60]);
+  const app = start(local, { embedMs: 60 });
+  await until(() => app.asked.length === 2);
+  app.send({ type: "watch", report: { id: "Boat1", played: 10 } });
+  await until(() => Object.keys(local).filter((k) => k.startsWith("gv:")).length === 140);
+  // Five batches of 32, and the third one again: it was cut off (the pause is 0 here).
+  assert.strictEqual(app.asked.filter((a) => a === "embed").length, 6);
+});
+
+test("damaged records don't stop the sorting or the log page", async () => {
+  const local = library([18, 16]);
+  const app = start(local);
+  await until(() => inChapters(local).length === 34);
+  await settled(app);
+  const key = Object.keys(local).find((k) => k.startsWith("gs:"));
+  for (const broken of [{ core: 5 }, { chapters: "x" }, { buds: {} }, { budsRefused: 3 }, { chapters: [null, 4] }, { buds: [null, { id: "b", name: "n" }] }]) {
+    await app.set({ [key]: { ...local[key], ...broken } });
+    assert.strictEqual((await app.run("BYT_GARDEN_LOG.totals()")).subjects, 2);
+    assert.strictEqual((await app.run("BYT_GARDEN_LOG.list()")).subjects.length, 2);
+    await app.run("BYT_GARDEN_WANTS()");
+  }
+  await app.set({ "gp:Boat1": "word", "gv:Boat2": 7, garden: { refused: 5 } });
+  assert.strictEqual((await app.run("BYT_GARDEN_LOG.totals()")).placed, 33);
+});
+
+test("a video no check will take doesn't hold the pages back", async () => {
+  const local = library([18, 16]);
+  const app = start(local);
+  await until(() => inChapters(local).length === 34);
+  await settled(app);
+  for (const k of placed(local)) await app.set({ [k]: { ...local[k], ch: "c2" } }); // so no plant has plenty
+  const open = { ...local["s6:Boat1"], refined: undefined, deep: undefined };
+  const put = async (v) => (app.run("memory").set("Boat1", v), await app.set({ "s6:Boat1": v }), [...(await app.run("BYT_GARDEN_WANTS()")).keys()]);
+  assert.deepStrictEqual(await put(open), ["Boat1"]);
+  assert.deepStrictEqual(await put({ ...open, rule: "x" }), []);
+  assert.deepStrictEqual(await put(open), ["Boat1"]);
+  app.run('reviewSkip.add("Boat1")'); // it failed
+  assert.deepStrictEqual([...(await app.run("BYT_GARDEN_WANTS()")).keys()], []);
+});
+
+test("a restored subject that's here already doesn't stand there twice", async () => {
+  const local = library([18, 16]);
+  const app = start(local);
+  await until(() => inChapters(local).length === 34);
+  await settled(app);
+  const boats = subjects(local).find((s) => s.name === "Boats");
+  await app.set({ "gs:twin": { ...boats, id: "twin", t: boats.t + 1 }, "gp:Boat3": { ...local["gp:Boat3"], s: "twin", ch: "c1" } });
+  assert.strictEqual((await app.run("BYT_GARDEN_LOG.totals()")).subjects, 2);
+  app.run("pump()");
+  await until(() => local["gp:Boat3"].s === boats.id && local["gp:Boat3"].ch);
+  assert.strictEqual((await app.run("BYT_GARDEN_LOG.list()")).subjects[0].videos + (await app.run("BYT_GARDEN_LOG.list()")).subjects[1].videos, 34);
+});

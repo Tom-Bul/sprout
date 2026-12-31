@@ -227,7 +227,10 @@ function rememberSeen(videos, where) {
 let lastPlaying = 0; // when a video last said it's playing (every 10 s)
 function rememberWatch(report) {
   if (!report || !report.id) return Promise.resolve({ ok: false });
-  if (report.played > 0) lastPlaying = Date.now();
+  if (report.played > 0) {
+    lastPlaying = Date.now();
+    if (globalThis.BYT_GARDEN_STOP) globalThis.BYT_GARDEN_STOP();
+  }
   return libraryWrite(async () => {
     const k = L.watchKey(report.id);
     const saved = (await store.get([k]))[k];

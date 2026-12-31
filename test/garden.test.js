@@ -46,12 +46,43 @@ test("videos that are all the same don't keep it busy for ever", async () => {
   assert.strictEqual((await G.groups(Array(30).fill(one)))[0].length, 30);
 });
 
-test("the nearest videos agree on a subject, or on none", () => {
-  const vecs = cloud([6, 6]);
-  const others = vecs.slice(1).map((vec, i) => ({ vec, s: i < 5 ? "1" : "2" }));
-  assert.strictEqual(G.nearest(vecs[0], others), "1");
-  assert.strictEqual(G.nearest(vecs[0], others.map((o, i) => ({ ...o, s: String(i) }))), G.NONE);
-  assert.strictEqual(G.nearest(vecs[0], []), G.NONE);
+test("three of the five nearest agree on a subject, or on none", () => {
+  assert.strictEqual(G.agreed(["1", "2", "1", "1", "x"]), "1");
+  assert.strictEqual(G.agreed(["1", "2", "1", "2", "x"]), G.NONE);
+  assert.strictEqual(G.agreed([]), G.NONE);
+});
+
+test("the five nearest stay right when videos come, go and are read again", async () => {
+  const vecs = new Map(cloud([30, 30, 30]).map((v, i) => [`v${i}`, v]));
+  const spare = cloud([20, 20, 20]).map((v) => v.map((x, d) => x + (d % 5) / 90));
+  const near = new Map();
+  const update = (ids) => {
+    for (const id of near.keys()) if (!ids.includes(id)) near.delete(id);
+    return G.nearLists(ids, near, (id) => vecs.get(id));
+  };
+  const right = (ids) => {
+    for (const a of ids) {
+      const all = ids.filter((b) => b !== a).map((b) => G.likeness(vecs.get(a), vecs.get(b))).sort((x, y) => y - x);
+      assert.deepStrictEqual(near.get(a).map(([, s]) => s), all.slice(0, 5));
+      for (const [b, s] of near.get(a)) assert.strictEqual(s, G.likeness(vecs.get(a), vecs.get(b)));
+    }
+  };
+  let ids = [...vecs.keys()].slice(0, 60);
+  assert.strictEqual((await update(ids)).size, 60);
+  right(ids);
+  assert.strictEqual((await update(ids)).size, 0); // nothing new, nothing done
+  ids = [...vecs.keys()]; // 30 more
+  await update(ids);
+  right(ids);
+  ids = ids.filter((_, i) => i % 7); // some are gone
+  await update(ids);
+  right(ids);
+  ids.slice(0, 8).forEach((id, i) => (vecs.set(id, spare[i * 7]), near.delete(id))); // read again
+  await update(ids);
+  right(ids);
+  near.clear();
+  await update(ids.slice(0, 3)); // fewer than five others
+  assert.deepStrictEqual(near.get(ids[0]).length, 2);
 });
 
 const answer = (content) => ({ message: { content } });

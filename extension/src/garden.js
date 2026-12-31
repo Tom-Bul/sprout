@@ -78,12 +78,51 @@
     return done.sort((a, b) => b.length - a.length);
   }
 
-  // What the five videos most like this one belong to: the subject at least
-  // three of them share, or NONE. others: [{ vec, s }].
-  function nearest(vec, others) {
-    const top = others.map((o) => [likeness(vec, o.vec), o.s]).sort((a, b) => b[0] - a[0]).slice(0, 5);
+  // Each video's five most like it: near is a Map of <video>: [[id, likeness]…],
+  // most alike first. Videos without a list are new (or read again): they get
+  // one, and they join the lists of others where they are closer. A list with
+  // a video that's gone or new is made again. So a new video costs one look
+  // at all others, not all with all. ids: every video, vec(id): its numbers.
+  // Returns the videos whose list changed.
+  const NEAR = 5;
+  async function nearLists(ids, near, vec, rest = async () => {}) {
+    const all = new Set(ids);
+    const fresh = new Set(ids.filter((id) => !near.has(id)));
+    const redo = new Set(ids.filter((id) => fresh.has(id) || near.get(id).some(([o]) => !all.has(o) || fresh.has(o))));
+    if (!redo.size) return redo;
+    const changed = new Set(redo);
+    for (const id of redo) near.set(id, []);
+    const vecs = ids.map(vec);
+    const join = (list, id, s) => {
+      if (list.length >= NEAR && s <= list[list.length - 1][1]) return false;
+      let i = list.length;
+      while (i && list[i - 1][1] < s) i--;
+      list.splice(i, 0, [id, s]);
+      if (list.length > NEAR) list.pop();
+      return true;
+    };
+    let at = Date.now();
+    for (let i = 0; i < ids.length; i++) {
+      const a = ids[i];
+      if (!redo.has(a)) continue;
+      for (let j = 0; j < ids.length; j++) {
+        const b = ids[j];
+        if (i === j || (j < i && redo.has(b))) continue; // that pair is done
+        const s = likeness(vecs[i], vecs[j]);
+        join(near.get(a), b, s);
+        if ((redo.has(b) || fresh.has(a)) && join(near.get(b), a, s)) changed.add(b);
+      }
+      if (Date.now() - at > 25) {
+        await rest();
+        at = Date.now();
+      }
+    }
+    return changed;
+  }
+  // What those five belong to: the subject at least three share, or NONE.
+  function agreed(labels) {
     const count = {};
-    for (const [, s] of top) count[s] = (count[s] || 0) + 1;
+    for (const s of labels) count[s] = (count[s] || 0) + 1;
     const [s, n] = Object.entries(count).sort((a, b) => b[1] - a[1])[0] || [NONE, 0];
     return n >= 3 ? s : NONE;
   }
@@ -333,7 +372,7 @@
     return null;
   }
 
-  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, NONE, MOST, describe, pack, unpack, likeness, groups, nearest, which, fits, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, hasPlenty, hungry };
+  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, NONE, MOST, describe, pack, unpack, likeness, groups, nearLists, agreed, which, fits, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, hasPlenty, hungry };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BYT_GARDEN = api;
 })(globalThis);
