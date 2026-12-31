@@ -985,6 +985,18 @@ html:is(.byt-myhome, .byt-watch, .byt-results) #byt-mypage .byt-mypage-word {
   margin-right: 10px;
   opacity: 1;
 }
+/* With the garden there are four tabs: in a window this narrow Sprout's name
+   makes room, or they push into the buttons on the right. */
+@media (max-width: 540px) {
+  html:is(.byt-myhome, .byt-watch, .byt-results) #byt-mypage {
+    padding: 0 4px;
+  }
+  html:is(.byt-myhome, .byt-watch, .byt-results) #byt-mypage .byt-mypage-word {
+    max-width: 0;
+    margin: 0;
+    opacity: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   ytd-masthead #start #guide-button,
   ytd-masthead #start ytd-topbar-logo-renderer,
