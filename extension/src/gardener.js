@@ -67,10 +67,11 @@
 
   // Everything the sorting knows, read afresh for each batch: marks, new
   // scores and restores in between count at once.
+  const lengthOf = (i) => i.durationSec || (i.watch && i.watch.durationSec) || L.seconds(i.durationText) || 0;
   async function look() {
-    const items = (await libraryItems()).filter((i) => i.title && L.isGood(i.verdict) && !L.tender(i));
+    const items = (await libraryItems()).filter((i) => i.title && L.isGood(i.verdict) && !L.tender(i) && G.isLong(lengthOf(i)));
     const all = await store.get(null);
-    const videos = new Map(items.map((i) => [i.id, { id: i.id, title: i.title, channel: i.channel, durationText: i.durationText, durationSec: i.durationSec, themes: i.verdict.themes || [], watch: i.watch, checked: !!(i.verdict.refined || i.verdict.user) }]));
+    const videos = new Map(items.map((i) => [i.id, { id: i.id, title: i.title, channel: i.channel, durationText: i.durationText, durationSec: lengthOf(i), themes: i.verdict.themes || [], watch: i.watch, checked: !!(i.verdict.refined || i.verdict.user) }]));
     // A backup restored into a sorted library can bring a subject that's here
     // already: the older one stays, and takes over the other's videos.
     const subjects = [];
@@ -110,12 +111,20 @@
       const p = places.get(id);
       if (p && !p.s && (p.wrong === s || (p.not || []).includes(s))) core.delete(id);
     }
+    // What you said about videos that aren't in the garden any more, short ones
+    // for example, still counts for how often the sorting was right.
+    const gone = { right: 0, checked: 0 };
+    for (const [k, p] of Object.entries(all)) {
+      if (!k.startsWith(G.PLACE) || !p || videos.has(k.slice(G.PLACE.length))) continue;
+      if (p.s && p.right) gone.right++;
+      if ((p.s && p.right) || p.wrong) gone.checked++;
+    }
     const state = { readAt: 0, grouped: 0, refused: [], ...(all.garden || {}) };
     state.refused = listOf(state.refused, (r) => r && isIds(r.ids) && r.n > 0);
     // Lists of videos that aren't in the sorting now: they'd be out of date
     // once such a video is back.
     const away = Object.keys(all).filter((k) => k.startsWith(G.VEC) && all[k] && all[k].near && !vecs.has(k.slice(G.VEC.length)));
-    return { videos, subjects, vecs, reread, places, core, state, away, kept, old };
+    return { videos, subjects, vecs, reread, places, core, state, away, kept, old, gone };
   }
 
   // The same, with near: what each video's five nearest belong to. Those five
@@ -487,8 +496,8 @@
   function totals(g) {
     const places = [...g.places].filter(([id]) => g.videos.has(id)).map(([, p]) => p);
     const placed = places.filter((p) => p.s);
-    const right = placed.filter((p) => p.right).length;
-    return { model: installed.at ? installed.ok : null, good: g.videos.size, read: g.vecs.size, placed: placed.length, waiting: places.length - placed.length, subjects: g.subjects.length, inChapters: placed.filter((p) => p.ch).length, buds: g.subjects.reduce((n, s) => n + (s.buds || []).length, 0), right, unsure: placed.filter((p) => p.unsure && !p.right).length, checked: right + places.filter((p) => p.wrong).length, before: g.state.before || null };
+    const right = placed.filter((p) => p.right).length + g.gone.right;
+    return { model: installed.at ? installed.ok : null, good: g.videos.size, read: g.vecs.size, placed: placed.length, waiting: places.length - placed.length, subjects: g.subjects.length, inChapters: placed.filter((p) => p.ch).length, buds: g.subjects.reduce((n, s) => n + (s.buds || []).length, 0), right, unsure: placed.filter((p) => p.unsure && !p.right).length, checked: placed.filter((p) => p.right).length + places.filter((p) => p.wrong).length + g.gone.checked, before: g.state.before || null };
   }
   const CHECK_AT_ONCE = 10;
   // With names and titles, for the page itself.

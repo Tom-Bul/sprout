@@ -390,3 +390,32 @@ test("a subject that's half one thing and half another splits, and doesn't disap
   assert.deepStrictEqual(subjects(local).map((s) => s.name).sort(), ["History", "Theology"]);
   for (const k of placed(local)) assert.strictEqual(local[`gs:${local[k].s}`].name, kind(local[`lib:${k.slice(3)}`].title));
 });
+
+test("only videos of at least 10 minutes are in the garden, and your answers about short ones still count", async () => {
+  const local = library([20, 4]);
+  local["lib:Boat19"].durationText = "9:59";
+  local["lib:Boat18"].durationText = undefined; // not known yet
+  const app = start(local);
+  await until(() => inChapters(local).length === 18);
+  await settled(app);
+  assert.ok(!["gv:Boat18", "gv:Boat19", "gp:Boat18", "gp:Boat19"].some((k) => k in local));
+  // Two that were put there before this rule.
+  await app.send({ type: "gardenCheck", id: "Boat4", answer: "right" });
+  await app.send({ type: "gardenCheck", id: "Boat5", answer: "wrong" });
+  for (const id of ["Boat4", "Boat5"]) await app.set({ [`lib:${id}`]: { ...local[`lib:${id}`], durationText: "1:30" } });
+  // The rest isn't sorted again, and what you judged doesn't come back.
+  await app.send({ type: "gardenCheck", id: "Boat6", answer: "right" });
+  await app.send({ type: "gardenCheck", id: "Boat7", answer: "unsure" });
+  await app.send({ type: "gardenCheck", id: "Boat8", answer: "wrong" });
+  const n = app.asked.length;
+  const before = JSON.stringify([subjects(local), placed(local).map((k) => local[k])]);
+  app.run("pump()");
+  await settled(app);
+  assert.deepStrictEqual(app.asked.slice(n), []);
+  assert.strictEqual(JSON.stringify([subjects(local), placed(local).map((k) => local[k])]), before);
+  assert.ok(!(await app.send({ type: "gardenList" })).check.some((v) => /^Boat[678]$/.test(v.id)));
+  const { garden } = await app.send({ type: "getLog" });
+  assert.deepStrictEqual([garden.good, garden.placed, garden.right, garden.checked], [20, 15, 2, 4]);
+  assert.ok(!(await app.send({ type: "gardenList" })).check.some((v) => /^Boat[45]$/.test(v.id)));
+  assert.strictEqual(local["gp:Boat4"].right, true);
+});

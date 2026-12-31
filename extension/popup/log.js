@@ -200,7 +200,7 @@ async function renderGarden() {
   $("garden").hidden = !(g && g.read);
   if (!g || !g.read) return;
   $("gardenTotals").textContent = [
-    `${g.read} of ${g.good} good videos read`,
+    `${g.read} of ${g.good} good videos of 10 minutes or more read`,
     `${g.placed} put under a subject`,
     `${g.waiting} waiting, not sure`,
     `${g.inChapters} in a chapter`,

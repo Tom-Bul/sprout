@@ -12,6 +12,10 @@
   // list of subjects it was asked about, s the one it belongs to, or null
   const ALIKE = 0.48; // how alike the videos of a subject are, on average
   const ENOUGH = 15; // good videos for a subject
+  // Tom, 2026-12-31: a plant only offers videos of at least 10 minutes. One
+  // whose length isn't known yet waits. All of them stay in the library.
+  const LONG_SEC = 600;
+  const isLong = (seconds) => seconds >= LONG_SEC;
   const NONE = "x"; // belongs to no subject
 
   const describe = (v) => `title: ${v.title} | text: ${v.channel || ""}, ${(v.themes || []).join(", ")}`;
@@ -463,7 +467,7 @@
     return null;
   }
 
-  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, NONE, MOST, describe, pack, unpack, likeness, groups, nearLists, agreed, which, fits, NAMING, SHELVES, sameName, shelf, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, hasPlenty, hungry };
+  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, isLong, NONE, MOST, describe, pack, unpack, likeness, groups, nearLists, agreed, which, fits, NAMING, SHELVES, sameName, shelf, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, hasPlenty, hungry };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BYT_GARDEN = api;
 })(globalThis);
