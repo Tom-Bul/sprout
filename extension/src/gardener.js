@@ -379,12 +379,12 @@
 
   // ---------- For the log page ----------
   // Your own word on a placed video: right, or it goes back to waiting and
-  // isn't put there again.
-  async function check(id, right) {
+  // isn't put there again. Not sure: it stays, and you aren't asked again.
+  async function check(id, answer) {
     const key = G.PLACE + id;
     const p = (await store.get([key]))[key];
-    if (!p || !p.s) return { ok: false };
-    await store.set({ [key]: right ? { ...p, right: true } : { near: p.near, with: p.with, s: null, wrong: p.s } });
+    if (!p || !p.s || !["right", "wrong", "unsure"].includes(answer)) return { ok: false };
+    await store.set({ [key]: answer !== "wrong" ? { ...p, [answer]: true } : { near: p.near, with: p.with, s: null, wrong: p.s } });
     return { ok: true };
   }
   // Numbers only, they go into the saved log too: no titles, no names.
@@ -392,7 +392,7 @@
     const places = [...g.places].filter(([id]) => g.videos.has(id)).map(([, p]) => p);
     const placed = places.filter((p) => p.s);
     const right = placed.filter((p) => p.right).length;
-    return { model: installed.at ? installed.ok : null, good: g.videos.size, read: g.vecs.size, placed: placed.length, waiting: places.length - placed.length, subjects: g.subjects.length, inChapters: placed.filter((p) => p.ch).length, buds: g.subjects.reduce((n, s) => n + (s.buds || []).length, 0), right, checked: right + places.filter((p) => p.wrong).length };
+    return { model: installed.at ? installed.ok : null, good: g.videos.size, read: g.vecs.size, placed: placed.length, waiting: places.length - placed.length, subjects: g.subjects.length, inChapters: placed.filter((p) => p.ch).length, buds: g.subjects.reduce((n, s) => n + (s.buds || []).length, 0), right, unsure: placed.filter((p) => p.unsure && !p.right).length, checked: right + places.filter((p) => p.wrong).length };
   }
   const CHECK_AT_ONCE = 10;
   // With names and titles, for the page itself.
@@ -401,7 +401,7 @@
     const placed = [...g.places].filter(([id, p]) => p.s && g.videos.has(id));
     const name = new Map(g.subjects.map((s) => [s.id, s.name]));
     // Not the newest: those are often from one subject. By id is as good as by chance.
-    const open = placed.filter(([, p]) => !p.right).sort(([a], [b]) => (a < b ? -1 : 1));
+    const open = placed.filter(([, p]) => !p.right && !p.unsure).sort(([a], [b]) => (a < b ? -1 : 1));
     return {
       subjects: g.subjects.map((s) => ({ name: s.name, about: s.about, videos: placed.filter(([, p]) => p.s === s.id).length, chapters: (s.chapters || []).map((c) => ({ q: c.q, videos: placed.filter(([, p]) => p.s === s.id && p.ch === c.id).length, buds: (s.buds || []).filter((b) => b.ch === c.id).map((b) => b.name) })), buds: (s.buds || []).filter((b) => !b.ch).map((b) => b.name) })),
       check: open.slice(0, CHECK_AT_ONCE).map(([id, p]) => ({ id, title: g.videos.get(id).title, channel: g.videos.get(id).channel, subject: name.get(p.s), chapter: ((g.subjects.find((s) => s.id === p.s).chapters || []).find((c) => c.id === p.ch) || {}).q || null })),

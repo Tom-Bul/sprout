@@ -164,15 +164,19 @@ test("your word counts: a wrong place is undone and not taken again", async () =
   await settled(app);
   const { check, subjects: shown } = await app.send({ type: "gardenList" });
   assert.deepStrictEqual([check.length, shown[0].videos, check[0].subject], [10, 18, "Boats"]);
-  await app.send({ type: "gardenCheck", id: "Boat1", right: false });
-  await app.send({ type: "gardenCheck", id: "Boat2", right: true });
+  await app.send({ type: "gardenCheck", id: "Boat1", answer: "wrong" });
+  await app.send({ type: "gardenCheck", id: "Boat2", answer: "right" });
+  // Not sure: it stays where it is, counts for nothing and isn't asked again.
+  await app.send({ type: "gardenCheck", id: "Boat3", answer: "unsure" });
+  assert.ok(local["gp:Boat3"].s);
+  assert.ok(!(await app.send({ type: "gardenList" })).check.some((v) => v.id === "Boat3"));
   const n = app.asked.length;
   await app.send({ type: "classify", videos: [{ id: "Bread2", title: "Bread number 2", channel: "C" }] });
   await settled(app);
   assert.strictEqual(app.asked.length, n);
   assert.strictEqual(local["gp:Boat1"].s, null);
   const { garden } = await app.send({ type: "getLog" });
-  assert.deepStrictEqual([garden.placed, garden.right, garden.checked], [17, 1, 2]);
+  assert.deepStrictEqual([garden.placed, garden.right, garden.checked, garden.unsure], [17, 1, 2, 1]);
   assert.ok(!/Boat/.test(JSON.stringify(garden))); // the log file may be passed on
 });
 
@@ -185,7 +189,7 @@ test("videos go into a chapter when Scout and Sage agree, the rest wait on the p
   assert.deepStrictEqual([local["gp:Boat7"].ch, local["gp:Boat8"].ch], [null, "c4"]);
   assert.strictEqual(app.asked.filter((a) => a === "chapters").length, 1);
   assert.strictEqual(app.most.together, 1);
-  await app.send({ type: "gardenCheck", id: "Boat8", right: false });
+  await app.send({ type: "gardenCheck", id: "Boat8", answer: "wrong" });
   assert.strictEqual(local["gp:Boat8"].ch, undefined);
 });
 

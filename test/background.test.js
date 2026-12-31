@@ -286,6 +286,9 @@ test("the library remembers what was seen and watched", async () => {
   await app.listener({ type: "lookup", videos: [card] }, { tab: { id: 1 }, url: "https://www.youtube.com/watch?v=x" });
   await app.listener({ type: "watch", report: { id: "a", opened: true, pos: 700, duration: 750, played: 690, title: "Thing a" } }, {});
   await app.listener({ type: "watch", report: { id: "z", opened: true, pos: 10, duration: 600, played: 10, title: "Direct", channel: "C", durationText: "10:00" } }, {});
+  // Only a look, from the sorting list on the log page: nothing is noted.
+  await app.listener({ type: "watch", report: { id: "look", played: 10, looking: true } }, {});
+  assert.ok(!app.local["watch:look"] && !app.local["lib:look"]);
   const all = await app.listener({ type: "library" }, {});
   const rec = app.local["lib:a"];
   assert.strictEqual(rec.durationSec, 750);

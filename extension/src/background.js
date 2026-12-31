@@ -231,6 +231,7 @@ function rememberWatch(report) {
     lastPlaying = Date.now();
     if (globalThis.BYT_GARDEN_STOP) globalThis.BYT_GARDEN_STOP();
   }
+  if (report.looking) return Promise.resolve({ ok: true });
   return libraryWrite(async () => {
     const k = L.watchKey(report.id);
     const saved = (await store.get([k]))[k];
@@ -2795,7 +2796,7 @@ BYT_ACCOUNT.listen((msg, sender) => {
     }));
   }
   if (msg && msg.type === "gardenList") return BYT_GARDEN_LOG.list();
-  if (msg && msg.type === "gardenCheck") return BYT_GARDEN_LOG.check(msg.id, !!msg.right);
+  if (msg && msg.type === "gardenCheck") return BYT_GARDEN_LOG.check(msg.id, msg.answer);
   if (msg && msg.type === "clearLog") {
     logEntries = [];
     return store.set({ log: [] }).then(() => ({ ok: true }));

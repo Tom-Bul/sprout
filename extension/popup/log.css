@@ -200,3 +200,9 @@ details.older { margin-top: 6px; }
 
 #garden table { margin-bottom: 16px; }
 #garden tr.chapter td { color: var(--muted); }
+#garden .video { display: flex; align-items: center; gap: 12px; min-width: 260px; }
+#garden .video img { display: block; width: 160px; height: 90px; object-fit: cover; border-radius: 8px; background: var(--line); }
+#garden .answers { white-space: nowrap; }
+#garden #gardenRows td { vertical-align: middle; }
+#garden .video a { color: inherit; font-weight: 500; text-decoration: none; }
+#garden .video a:hover { text-decoration: underline; }

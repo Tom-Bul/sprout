@@ -8,6 +8,11 @@
   let current = null; // { id, lastTime, played, sentOpen }
   let timer = null;
   let first = null;
+  // Opened from the sorting list on the log page, to see what it's about:
+  // that isn't you picking the video, so it doesn't count as opened or
+  // watched. YouTube may drop the mark from the address, so it's kept here.
+  const JUST_LOOKING = "#sprout-check";
+  const looking = new Set();
   let before = ""; // the title the page showed before this video
 
   const videoId = () => (location.pathname === "/watch" ? new URLSearchParams(location.search).get("v") : null);
@@ -39,6 +44,8 @@
   }
 
   function send(report) {
+    // That it's playing is still said: the AI rests meanwhile.
+    if (looking.has(report.id)) report = { id: report.id, played: report.played, looking: true };
     BYT_ACCOUNT.send({ type: "watch", report }).catch(() => {});
   }
 
@@ -81,6 +88,7 @@
 
   function start() {
     const id = videoId();
+    if (id && location.hash === JUST_LOOKING) looking.add(id);
     if (current && current.id === id) return;
     flush(true);
     current = id ? { id, at: Date.now(), lastTime: null, played: 0, sentOpen: false } : null;

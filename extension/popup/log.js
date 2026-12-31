@@ -206,7 +206,8 @@ async function renderGarden() {
     `${g.inChapters} in a chapter`,
     `${g.buds} ${g.buds === 1 ? "bud" : "buds"}`,
     g.checked ? `right: ${g.right} of the ${g.checked} you checked (${Math.round((g.right / g.checked) * 100)}%)` : "none checked by you yet",
-  ].join(" · ");
+    g.unsure ? `you weren't sure: ${g.unsure}` : null,
+  ].filter(Boolean).join(" · ");
   const list = await browser.runtime.sendMessage({ type: "gardenList" }).catch(() => null);
   if (!list) return;
   $("gardenSubjects").replaceChildren(...list.subjects.flatMap((s) => [
@@ -219,18 +220,31 @@ async function renderGarden() {
   const now = list.check.map((v) => v.id + v.subject + v.chapter).join();
   if ($("gardenRows").dataset.shown === now) return;
   $("gardenRows").dataset.shown = now;
-  const button = (v, right) => {
-    const b = el("button", { type: "button" }, right ? "Right" : "Wrong");
+  const button = (v, answer, label) => {
+    const b = el("button", { type: "button" }, label);
     b.addEventListener("click", async () => {
       b.closest("tr").querySelectorAll("button").forEach((x) => (x.disabled = true));
-      await browser.runtime.sendMessage({ type: "gardenCheck", id: v.id, right }).catch(() => {});
+      await browser.runtime.sendMessage({ type: "gardenCheck", id: v.id, answer }).catch(() => {});
       load();
     });
     return b;
   };
-  $("gardenRows").replaceChildren(
-    ...list.check.map((v) => el("tr", null, td(`${v.title}${v.channel ? ` (${v.channel})` : ""}`), td(v.chapter ? `${v.subject}: ${v.chapter}` : v.subject), el("td", null, button(v, true), " ", button(v, false))))
-  );
+  // The mark at the end tells watch.js that this is only a look.
+  const link = (v, ...inside) => el("a", { href: `https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}#sprout-check`, target: "_blank", rel: "noreferrer noopener" }, ...inside);
+  const row = (v) => {
+    const pic = link(v, el("img", { src: `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`, alt: "", width: 160, height: 90 }));
+    pic.tabIndex = -1; // the title is the same link
+    const tr = el("tr", null,
+      el("td", null, el("div", { className: "video" }, pic, el("div", null, link(v, v.title), v.channel ? el("div", { className: "muted" }, v.channel) : ""))),
+      td(v.chapter ? `${v.subject}: ${v.chapter}` : v.subject),
+      el("td", { className: "answers" }, button(v, "right", "Right"), " ", button(v, "wrong", "Wrong"), " ", button(v, "unsure", "Not sure"))
+    );
+    tr.dataset.row = v.id + v.subject + v.chapter;
+    return tr;
+  };
+  // Rows that stay are kept, so their pictures don't blink.
+  const have = new Map([...$("gardenRows").children].map((tr) => [tr.dataset.row, tr]));
+  $("gardenRows").replaceChildren(...list.check.map((v) => have.get(v.id + v.subject + v.chapter) || row(v)));
 }
 
 function render() {
