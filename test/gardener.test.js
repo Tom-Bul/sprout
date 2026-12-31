@@ -53,6 +53,9 @@ function start(local, { small = true, says = {}, playing = false, embedMs = 0 } 
       const text = body.messages[0].content;
       const user = body.messages[body.messages.length - 1].content;
       const say = (kind, content) => (asked.push(kind), json({ message: { content: says[kind] ? says[kind](text, user) : content } }));
+      if (/^Someone wants to grow in this subject/.test(text)) return say("chapters", ["One", "Two", "Three", "Four", "Five"].map((w) => `Question ${w}? | kind ${w}`).join("\n"));
+      if (/has these chapters:/.test(text)) return say(body.model === F.DEFAULT_MODEL ? "scout-chapter" : "sage-chapter", "abcde"[user.match(/number (\d+)/)[1] % 5]);
+      if (/^Someone is exploring/.test(text)) return say("bud", "Oars | Oars of all kinds.");
       if (/^These videos belong together/.test(text)) return say("name", `${text.match(/- (\w+)/)[1]}s | All about it.`);
       if (/^Subject: .*\nVideos:/.test(text)) return say("pick", text.split("\n").filter((l) => /^\d/.test(l) && l.includes(text.match(/^Subject: (\w+)s\./)[1])).map((l) => parseInt(l, 10)).join(", "));
       if (/^Put a YouTube video into one subject/.test(text)) return say("scout", (text.match(new RegExp(`^([a-z]) = ${user.match(/"(\w+)/)[1]}s:`, "m")) || [0, "x"])[1]);
@@ -77,8 +80,11 @@ function start(local, { small = true, says = {}, playing = false, embedMs = 0 } 
     vm.runInContext(fs.readFileSync(path.join(SRC, `${f}.js`), "utf8"), context);
   }
   vm.runInContext("pump()", context);
-  return { asked, most, local, send: (m) => listener(m, { tab: { id: 1 } }) };
+  const run = (js) => vm.runInContext(js, context);
+  const set = async (o) => (Object.assign(local, structuredClone(o)), run("libCache.live = false")); // read afresh
+  return { asked, most, local, run, set, send: (m) => listener(m, { tab: { id: 1 } }) };
 }
+const inChapters = (local) => Object.keys(local).filter((k) => k.startsWith("gp:") && local[k].ch);
 async function until(check, tries = 600) {
   for (let i = 0; i < tries && !check(); i++) await sleep(5);
   assert.ok(check(), "timed out waiting");
@@ -168,4 +174,48 @@ test("your word counts: a wrong place is undone and not taken again", async () =
   const { garden } = await app.send({ type: "getLog" });
   assert.deepStrictEqual([garden.placed, garden.right, garden.checked], [17, 1, 2]);
   assert.ok(!/Boat/.test(JSON.stringify(garden))); // the log file may be passed on
+});
+
+test("videos go into a chapter when Scout and Sage agree, the rest wait on the plant", async () => {
+  const local = library([18, 4]);
+  const app = start(local, { says: { "sage-chapter": (text, user) => (/number 7"/.test(user) ? "a" : "abcde"[user.match(/number (\d+)/)[1] % 5]) } });
+  await until(() => inChapters(local).length === 17);
+  await settled(app);
+  assert.strictEqual(subjects(local)[0].chapters.length, 5);
+  assert.deepStrictEqual([local["gp:Boat7"].ch, local["gp:Boat8"].ch], [null, "c4"]);
+  assert.strictEqual(app.asked.filter((a) => a === "chapters").length, 1);
+  assert.strictEqual(app.most.together, 1);
+  await app.send({ type: "gardenCheck", id: "Boat8", right: false });
+  assert.strictEqual(local["gp:Boat8"].ch, undefined);
+});
+
+test("a video is read again once a full check has named its themes", async () => {
+  const local = library([20, 0]);
+  for (const k of Object.keys(local)) if (k.startsWith("s6:")) local[k].themes = [];
+  const app = start(local);
+  await until(() => inChapters(local).length === 20);
+  await settled(app);
+  assert.strictEqual(app.asked.filter((a) => a === "embed").length, 1);
+  assert.ok(!local["gv:Boat1"].themes);
+});
+
+test("the garden's videos are what Sage checks first, except for a plant with plenty", async () => {
+  const local = library([18, 16]);
+  const app = start(local);
+  await until(() => inChapters(local).length === 34);
+  await settled(app);
+  const wants = () => app.run("BYT_GARDEN_WANTS()");
+  assert.strictEqual((await wants()).size, 0); // all are checked
+  // Three without a check. The boats have three to choose from, the breads don't.
+  for (const id of ["Boat1", "Bread1", "Bread2"]) app.run("memory").set(id, { ...local[`s6:${id}`], refined: undefined, score: id === "Bread2" ? 6 : 7 });
+  for (const id of ["Boat1", "Bread1", "Bread2"]) await app.set({ [`s6:${id}`]: { ...local[`s6:${id}`], refined: undefined, score: id === "Bread2" ? 6 : 7 } });
+  const bread = subjects(local).find((s) => s.name === "Breads");
+  for (const k of placed(local)) if (local[k].s === bread.id && local[k].ch === "c1") await app.set({ [k]: { ...local[k], ch: "c2" } });
+  assert.deepStrictEqual([...(await wants()).keys()].sort(), ["Bread1", "Bread2"]);
+  assert.strictEqual((await app.run("nextReview()")).video.id, "Bread1");
+  // While they wait, other videos get 30 of the day's 150 pages.
+  app.run("pageBudget = { day: new Date().toISOString().slice(0, 10), n: 30, others: 30 }");
+  assert.deepStrictEqual([await app.run('pagesLeft("Boat1")'), await app.run('pagesLeft("Bread1")')], [0, 120]);
+  app.run("pageBudget.others = 29");
+  assert.strictEqual(await app.run('pagesLeft("Boat1")'), 120);
 });

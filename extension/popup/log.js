@@ -203,14 +203,20 @@ async function renderGarden() {
     `${g.read} of ${g.good} good videos read`,
     `${g.placed} put under a subject`,
     `${g.waiting} waiting, not sure`,
+    `${g.inChapters} in a chapter`,
+    `${g.buds} ${g.buds === 1 ? "bud" : "buds"}`,
     g.checked ? `right: ${g.right} of the ${g.checked} you checked (${Math.round((g.right / g.checked) * 100)}%)` : "none checked by you yet",
   ].join(" · ");
   const list = await browser.runtime.sendMessage({ type: "gardenList" }).catch(() => null);
   if (!list) return;
-  $("gardenSubjects").replaceChildren(...list.subjects.map((s) => el("tr", null, td(s.name), td(s.about), td(s.videos))));
+  $("gardenSubjects").replaceChildren(...list.subjects.flatMap((s) => [
+    el("tr", null, td(s.name), td(s.about), td(s.videos)),
+    ...s.chapters.map((c) => el("tr", { className: "chapter" }, td(""), td(c.q + (c.buds.length ? ` (buds: ${c.buds.join(", ")})` : "")), td(c.videos))),
+    ...(s.buds.length ? [el("tr", { className: "chapter" }, td(""), td(`Buds outside a chapter: ${s.buds.join(", ")}`), td(""))] : []),
+  ]));
   $("gardenCheck").hidden = !list.check.length;
   // The same videos: left alone, or a button would vanish under the pointer.
-  const now = list.check.map((v) => v.id + v.subject).join();
+  const now = list.check.map((v) => v.id + v.subject + v.chapter).join();
   if ($("gardenRows").dataset.shown === now) return;
   $("gardenRows").dataset.shown = now;
   const button = (v, right) => {
@@ -223,7 +229,7 @@ async function renderGarden() {
     return b;
   };
   $("gardenRows").replaceChildren(
-    ...list.check.map((v) => el("tr", null, td(`${v.title}${v.channel ? ` (${v.channel})` : ""}`), td(v.subject), el("td", null, button(v, true), " ", button(v, false))))
+    ...list.check.map((v) => el("tr", null, td(`${v.title}${v.channel ? ` (${v.channel})` : ""}`), td(v.chapter ? `${v.subject}: ${v.chapter}` : v.subject), el("td", null, button(v, true), " ", button(v, false))))
   );
 }
 

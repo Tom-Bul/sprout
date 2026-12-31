@@ -105,6 +105,13 @@
   // subjects come first, so the model reads them once for many videos.
   const LETTERS = "abcdefghijklmnopqrstuvwyz"; // x is "none"
   const MOST = LETTERS.length;
+  function letter(body, list) {
+    const m = said(body).toLowerCase().match(/^["'(*]*([a-z])(?![a-z])/);
+    if (!m) return null;
+    if (m[1] === "x") return NONE;
+    const s = list[LETTERS.indexOf(m[1])];
+    return s ? s.id : null;
+  }
   function which(video, subjects) {
     const list = subjects.slice(0, MOST);
     return {
@@ -118,13 +125,7 @@
         ],
         4
       ),
-      read: (body) => {
-        const m = said(body).toLowerCase().match(/^["'(*]*([a-z])(?![a-z])/);
-        if (!m) return null;
-        if (m[1] === "x") return NONE;
-        const s = list[LETTERS.indexOf(m[1])];
-        return s ? s.id : null;
-      },
+      read: (body) => letter(body, list),
     };
   }
 
@@ -150,13 +151,16 @@
   // Sage names a group, then has to find its videos in a mix by that name. A
   // name that fails gets one more try, then the group stays without one.
   const clean = (s) => String(s || "").trim().replace(/^["'*\s]+|["'*\s.]+$/g, "");
-  function nameRequest(inside, outside, taken, history = []) {
+  function nameRequest(inside, outside, taken, history = [], within = null) {
+    const how = within
+      ? "Name the smaller topic the first ones share: the most exact thing they are all about, in 1 to 4 plain words. If they share one person, place, work or thing, use that."
+      : "Name the subject the first ones share, in 1 to 4 plain words, as you would name a shelf in a library: wide enough for all of them, too narrow for the others.";
     return {
       body: ask(
         [
           {
             role: "user",
-            content: `These videos belong together:\n${inside.slice(0, 15).map((v) => `- ${short(v)}`).join("\n")}\nThese are not part of it:\n${outside.slice(0, 10).map((v) => `- ${short(v)}`).join("\n") || "- (none)"}\nName the subject the first ones share, in 1 to 4 plain words, as you would name a shelf in a library: wide enough for all of them, too narrow for the others. No words like journey, exploration, world of, concept. Then say in one plain sentence of at most 15 words what is in it.\nGood examples:\nWooden boats | How boats are designed, built, repaired and sailed.\nThe weather | Clouds, storms, forecasts and how the climate works.${taken.length ? `\nAlready taken: ${taken.join(", ")}.` : ""}\nWrite only: name | sentence`,
+            content: `${within ? `Someone is exploring "${within}". ` : ""}These videos belong together:\n${inside.slice(0, 15).map((v) => `- ${short(v)}`).join("\n")}\nThese are not part of it:\n${outside.slice(0, 10).map((v) => `- ${short(v)}`).join("\n") || "- (none)"}\n${how} No words like journey, exploration, world of, concept. Then say in one plain sentence of at most 15 words what is in it.\nGood examples:\nWooden boats | How boats are designed, built, repaired and sailed.\nThe weather | Clouds, storms, forecasts and how the climate works.${taken.length ? `\nAlready taken: ${taken.join(", ")}.` : ""}\nWrite only: name | sentence`,
           },
           ...history,
         ],
@@ -183,6 +187,110 @@
     };
   }
 
+  // ---------- Chapters ----------
+  // Five questions that tell one story, each with a plain line of what
+  // belongs there: with that line the models put 34 of 53 videos right in the
+  // test, with the question alone 21.
+  const CHAPTERS = 5;
+  function chaptersRequest(s, videos) {
+    return {
+      body: ask(
+        [
+          {
+            role: "user",
+            content: `Someone wants to grow in this subject: ${s.name} (${s.about})\nWrite a path of exactly ${CHAPTERS} chapters. Each chapter is ONE short question (at most 10 words) in plain words. The answer to each question must make the next question come up. Together they tell a story that ends. After each question write what kind of videos belong there, in one plain line of at most 15 words. The kinds must not overlap.\nExample, for the subject "Wooden boats":\n1. Why does wood float so well? | what wood is, how hulls and water work\n2. How is a boat built? | building and repairing boats, tools and plans\n3. How do you make it go where you want? | sailing, steering, wind and knots\n4. What did boats change? | history, trade and life at sea\n5. Could I build one myself? | first projects, small boats from start to finish\nThese are videos this person has in the subject, so most questions should be answerable by some of them:\n${videos.slice(0, 40).map((v) => `- ${short(v)}`).join("\n")}\nWrite only the ${CHAPTERS} numbered lines: question | what belongs there. Don't name single videos, people or products.`,
+          },
+        ],
+        320
+      ),
+      read: (body) => {
+        const lines = said(body).split("\n").map((l) => l.match(/^\W*(?:\d[.)]\s*)?(.+?)\s*\|\s*(.+)$/)).filter(Boolean);
+        const list = lines.map(([, q, about], i) => ({ id: `c${i + 1}`, q: clean(q).slice(0, 90), about: clean(about).slice(0, 160) }));
+        return list.length === CHAPTERS && new Set(list.map((c) => c.q.toLowerCase())).size === CHAPTERS ? list : null;
+      },
+    };
+  }
+  // The same question for Scout and Sage. NONE: it stays on the plant.
+  function chapterOf(video, s) {
+    return {
+      body: ask(
+        [
+          {
+            role: "system",
+            content: `The subject "${s.name}" has these chapters:\n${s.chapters.map((c, i) => `${LETTERS[i]} = ${c.q} (${c.about})`).join("\n")}\nx = none of them, or you can't tell\nWhich chapter does the YouTube video belong to? Answer with the letter only.`,
+          },
+          { role: "user", content: line(video) },
+        ],
+        4
+      ),
+      read: (body) => letter(body, s.chapters),
+    };
+  }
+
+  // ---------- Buds ----------
+  // A narrower topic inside a subject: at least four videos clearly closer to
+  // each other than the subject's are, really different ones, from at least
+  // two channels. Lists of places in videos: [{ vec, channel }].
+  const BUD = { videos: 4, closer: 0.05, same: 0.85 };
+  function budGroups(videos) {
+    const sum = (ids) => ids.reduce((a, i) => (videos[i].vec.forEach((x, d) => (a[d] += x)), a), new Float32Array(videos[0].vec.length));
+    // How alike the videos of a group are, each with each.
+    const inner = (g) => (g.ids.length < 2 ? 1 : (likeness(g.sum, g.sum) - g.ids.length) / g.ids.length / (g.ids.length - 1));
+    if (videos.length < BUD.videos * 2) return [];
+    const all = videos.map((_, i) => i);
+    const floor = inner({ ids: all, sum: sum(all) }) + BUD.closer;
+    let open = all.map((i) => ({ ids: [i], sum: Float32Array.from(videos[i].vec), kids: [] }));
+    while (open.length > 1) {
+      let best = [-Infinity];
+      for (let x = 0; x < open.length; x++) {
+        for (let y = 0; y < x; y++) {
+          const s = likeness(open[x].sum, open[y].sum) / open[x].ids.length / open[y].ids.length;
+          if (s > best[0]) best = [s, open[x], open[y]];
+        }
+      }
+      const [, a, b] = best;
+      open = [...open.filter((g) => g !== a && g !== b), { ids: [...a.ids, ...b.ids], sum: a.sum.map((v, i) => v + b.sum[i]), kids: [a, b] }];
+    }
+    // Without one that only just joined and is clearly further away.
+    const core = (g) => {
+      const main = g.kids.find((k) => k.ids.length >= BUD.videos && g.ids.length - k.ids.length < BUD.videos && inner(k) >= inner(g) + BUD.closer);
+      return main ? core(main) : g;
+    };
+    const found = [];
+    const down = (g, top) => {
+      if (g.ids.length < BUD.videos) return;
+      if (!top && g.ids.length <= videos.length / 2 && inner(g) >= floor) return void found.push(core(g).ids);
+      g.kids.forEach((k) => down(k, false));
+    };
+    down(open[0], true);
+    return found
+      .filter((ids) => {
+        const different = ids.filter((i, n) => !ids.slice(0, n).some((j) => likeness(videos[i].vec, videos[j].vec) > BUD.same));
+        return different.length >= BUD.videos && new Set(different.map((i) => videos[i].channel)).size >= 2;
+      })
+      .sort((a, b) => b.length - a.length);
+  }
+
+  // ---------- Which subjects still need videos ----------
+  const WATCHED = 2 / 3; // really played, not skipped to the end
+  const watched = (w, seconds) => !!w && seconds > 0 && (w.played || 0) >= seconds * WATCHED;
+  const FINISHED = 2; // watched videos in a chapter
+  const PLENTY = 3; // unopened ones waiting in the chapter that's next
+  // videos: a subject's, [{ ch, watch, durationSec }]. True when the first
+  // chapter that isn't finished has enough to choose from, or all are finished.
+  function hasPlenty(s, videos) {
+    if (!s.chapters) return false;
+    const next = s.chapters.find((c) => videos.filter((v) => v.ch === c.id && watched(v.watch, v.durationSec)).length < FINISHED);
+    return !next || videos.filter((v) => v.ch === next.id && !(v.watch && v.watch.opens)).length >= PLENTY;
+  }
+  // The subjects without plenty, the most lately watched one highest:
+  // { <subject>: 1, 2, 3… }. bySubject: { <subject>: its videos }.
+  function hungry(subjects, bySubject) {
+    const last = (s) => Math.max(0, ...bySubject[s.id].filter((v) => watched(v.watch, v.durationSec)).map((v) => v.watch.lastOpened || 0));
+    const list = subjects.filter((s) => !hasPlenty(s, bySubject[s.id])).sort((a, b) => last(a) - last(b) || b.t - a.t);
+    return Object.fromEntries(list.map((s, i) => [s.id, i + 1]));
+  }
+
   // The same order for the same videos, so a run can be looked at again.
   function shuffle(list, seed) {
     const a = [...list];
@@ -197,14 +305,14 @@
 
   // sage: (request) => what its read() made of the answer. Returns
   // { name, about } or null.
-  async function nameGroup(inside, others, taken, sage) {
+  async function nameGroup(inside, others, taken, sage, within = null) {
     const seed = inside.length * 7 + others.length + 1;
     const known = new Set(taken.map((t) => t.toLowerCase()));
     const some = shuffle(inside, seed);
     const outside = shuffle(others, seed + 1);
     let history = [];
     for (let round = 0; round < 2; round++) {
-      const s = await sage(nameRequest(some, outside, taken, history));
+      const s = await sage(nameRequest(some, outside, taken, history, within));
       if (!s) continue;
       const inMix = shuffle(inside, seed + 2 + round).slice(0, 8);
       const outMix = outside.slice(0, 8);
@@ -224,7 +332,7 @@
     return null;
   }
 
-  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, NONE, MOST, describe, pack, unpack, likeness, groups, nearest, which, fits, nameGroup };
+  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, NONE, MOST, describe, pack, unpack, likeness, groups, nearest, which, fits, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, hasPlenty, hungry };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BYT_GARDEN = api;
 })(globalThis);

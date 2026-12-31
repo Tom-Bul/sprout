@@ -809,18 +809,29 @@ const PAGE_FETCHES_PER_DAY = 150;
 let pageBudget = null; // { day, n, empty, restUntil }
 // Never longer than a rest is: the clock was ahead when it began.
 const pagesRest = () => pageBudget.restUntil > Date.now() && pageBudget.restUntil <= Date.now() + PAGE_REST_MS;
-async function pagesLeft() {
+// The garden's videos come first (gardener.js): while some of them still wait
+// for their check, the others get at most this many of the day's pages.
+const PAGES_FOR_OTHERS = 30;
+const gardenWants = async () => (globalThis.BYT_GARDEN_WANTS ? globalThis.BYT_GARDEN_WANTS() : new Map());
+async function pagesLeft(id) {
   const day = new Date().toISOString().slice(0, 10);
   if (!pageBudget) pageBudget = (await store.get({ pageFetches: null })).pageFetches;
   if (pageBudget && pagesRest()) return 0;
-  return !pageBudget || pageBudget.day !== day ? PAGE_FETCHES_PER_DAY : Math.max(0, PAGE_FETCHES_PER_DAY - pageBudget.n);
+  if (!pageBudget || pageBudget.day !== day) return PAGE_FETCHES_PER_DAY;
+  if ((pageBudget.others || 0) >= PAGES_FOR_OTHERS) {
+    const wants = await gardenWants();
+    if (wants.size && !wants.has(id)) return 0;
+  }
+  return Math.max(0, PAGE_FETCHES_PER_DAY - pageBudget.n);
 }
-async function takePageFetch() {
+async function takePageFetch(id) {
+  const others = !(await gardenWants()).has(id);
   const day = new Date().toISOString().slice(0, 10);
   if (!pageBudget) pageBudget = (await store.get({ pageFetches: null })).pageFetches;
   if (!pageBudget || pageBudget.day !== day) pageBudget = { day, n: 0 };
   if (pageBudget.n >= PAGE_FETCHES_PER_DAY || pagesRest()) return false;
   pageBudget.n++;
+  if (others) pageBudget.others = (pageBudget.others || 0) + 1;
   if (pageBudget.n === PAGE_FETCHES_PER_DAY) log({ type: "page-limit", limit: PAGE_FETCHES_PER_DAY });
   store.set({ pageFetches: pageBudget });
   return true;
@@ -833,7 +844,7 @@ async function takePageFetch() {
 const EMPTY_PAGES = 5;
 const PAGE_REST_MS = 2 * 3600000;
 async function fetchVideoPage(id, signal) {
-  if (!(await takePageFetch())) return null;
+  if (!(await takePageFetch(id))) return null;
   const res = await fetchWithTimeout(`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`, {
     credentials: "omit",
     redirect: "manual", // a consent page is yours to answer, so it's never opened
@@ -908,15 +919,16 @@ function queueDeep(videos, verdicts, tabId) {
   pump();
 }
 
-// Next full check: videos that are about to be hidden first (a wrong hide
+// Next full check: the garden's videos (Tom, 2026-12-30), then videos that are about to be hidden first (a wrong hide
 // is the worse mistake), then other uncertain ones, then good ones (for
 // their themes), newest first within each.
 async function pickDeep() {
   const strictness = await getStrictness();
+  const wants = await gardenWants();
   let best = null;
   for (const item of deepQueue.values()) {
     const hides = F.shouldHide(item.verdict, strictness);
-    const rank = (hides ? 2e15 : uncertain(item.verdict) ? 1e15 : 0) + item.at;
+    const rank = (wants.get(item.video.id) || 0) * 1e16 + (hides ? 2e15 : uncertain(item.verdict) ? 1e15 : 0) + item.at;
     if (!best || rank > best.rank) best = { item, rank };
   }
   return best && best.item;
@@ -951,8 +963,8 @@ async function runNextDeep() {
 }
 
 // Would the video's own page be worth opening for this look? See deepCheck.
-async function pageCouldChange(a, verdict, review, title) {
-  if (!(await pagesLeft())) return false;
+async function pageCouldChange(a, verdict, review, { id, title }) {
+  if (!(await pagesLeft(id))) return false;
   const shown = F.judged({ ...a, pv: F.PROMPT_VERSION }, title);
   const before = F.capScore(verdict) || {};
   const strictness = await getStrictness();
@@ -1005,7 +1017,7 @@ async function deepCheck({ video, tabId, verdict, review }, signal) {
   const kept = !!a.music && lessonTitle(video) && F.surelyLesson(video.title) && F.GROWTH.includes(F.modernKind(verdict.kind, verdict.goals));
   if (kept) a = Object.fromEntries(["kind", "quality", "score", "goals", "themes"].filter((k) => k in verdict).map((k) => [k, verdict[k]]));
   let page = null;
-  if (!video.linkOnly && (await pageCouldChange(a, verdict, review, video.title))) {
+  if (!video.linkOnly && (await pageCouldChange(a, verdict, review, video))) {
     page = await fetchVideoPage(video.id, signal);
     if (page) noteDescription(video.id, page.description);
     if (signal.aborted) throw new Error("cancelled");
@@ -1607,10 +1619,11 @@ async function nextReview() {
   // What Scout's look at old fun moves up waits until that's done, or the two
   // models would take turns for every few videos.
   const lookingAtFun = artLeft(false).length > 0;
+  const wants = await gardenWants();
   const candidates = scoredVideos()
     .filter(([id, v]) => wantsReview(v) && !reviewSkip.has(id) && !(lookingAtFun && v.wasFun && !v.refined))
     .map(([id, v]) => [id, F.unjunk(v)])
-    .sort(([, a], [, b]) => b.score - a.score || (b.t || 0) - (a.t || 0))
+    .sort(([x, a], [y, b]) => (wants.get(y) || 0) - (wants.get(x) || 0) || b.score - a.score || (b.t || 0) - (a.t || 0))
     .slice(0, 40);
   if (!candidates.length) return null;
   const libs = await store.get(candidates.map(([id]) => L.libKey(id)));
@@ -1740,6 +1753,7 @@ async function runNextReview() {
   if (!item && (await scoutsIdleJobs())) return; // ran one; pump comes back here
   // Sage no longer needs a video page for each look (see deepCheck), so it
   // keeps working after the day's pages are used up.
+  if (!item && globalThis.BYT_GARDEN_IDLE && (await globalThis.BYT_GARDEN_IDLE(true))) return;
   if (!item) await sage(nextReview);
   if (!item) {
     if (await scoutVote(true)) return; // Sage is done: the rest of Scout's votes

@@ -197,3 +197,6 @@ tr.backup-restore-start td {
 .misses .said { color: var(--bad); }
 .misses .want { color: var(--accent); }
 details.older { margin-top: 6px; }
+
+#garden table { margin-bottom: 16px; }
+#garden tr.chapter td { color: var(--muted); }

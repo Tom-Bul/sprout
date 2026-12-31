@@ -99,3 +99,41 @@ test("only a plain yes from Sage counts", () => {
   const q = G.fits({ title: "A" }, { id: "s1", name: "Boats", about: "b" });
   assert.deepStrictEqual(["yes", "Yes.", "**Yes**", "no", "", "Yesterday"].map((t) => q.read(answer(t))), ["s1", "s1", "s1", G.NONE, G.NONE, G.NONE]);
 });
+
+const subject = { id: "s1", name: "Boats", about: "b", t: 1, chapters: [1, 2, 3, 4, 5].map((i) => ({ id: `c${i}`, q: `Question ${i}?`, about: "a" })) };
+test("five questions make chapters, with or without numbers, anything else doesn't", () => {
+  const { read } = G.chaptersRequest(subject, boats);
+  const lines = [1, 2, 3, 4, 5].map((i) => `Question ${i}? | kind ${i}`);
+  assert.deepStrictEqual(read(answer(lines.join("\n"))).map((c) => [c.id, c.q, c.about])[4], ["c5", "Question 5?", "kind 5"]);
+  assert.strictEqual(read(answer(lines.map((l, i) => `${i + 1}. ${l}`).join("\n")))[0].q, "Question 1?");
+  assert.strictEqual(read(answer(lines.slice(1).join("\n"))), null);
+  assert.strictEqual(read(answer([...lines.slice(1), lines[1]].join("\n"))), null);
+  assert.strictEqual(G.chapterOf({ title: "A" }, subject).read(answer("c")), "c3");
+  assert.strictEqual(G.chapterOf({ title: "A" }, subject).read(answer("f")), null);
+});
+
+test("a bud is a tight group of really different videos from two channels", () => {
+  const spread = cloud([0, 1, 1, 1, 1, 1, 1, 1, 1], 0.4);
+  const tight = cloud([5], 0.6);
+  const of = (vecs, channel = (i) => `C${i % 3}`) => vecs.map((vec, i) => ({ vec, channel: channel(i) }));
+  const found = G.budGroups(of([...tight, ...spread]));
+  assert.deepStrictEqual(found.map((g) => [...g].sort((a, b) => a - b)), [[0, 1, 2, 3, 4]]);
+  assert.deepStrictEqual(G.budGroups(of([...tight, ...spread], () => "one")), []);
+  assert.deepStrictEqual(G.budGroups(of([...Array(5).fill(tight[0]), ...spread])), []); // the same story five times
+  assert.deepStrictEqual(G.budGroups([]), []);
+});
+
+test("a plant has plenty with three unopened videos in the chapter that's next", () => {
+  const v = (ch, watch = null) => ({ ch, durationSec: 600, watch });
+  const seen = (lastOpened) => ({ opens: 1, played: 500, lastOpened });
+  const plenty = [v("c1"), v("c1"), v("c1")];
+  assert.ok(G.hasPlenty(subject, plenty));
+  assert.ok(!G.hasPlenty(subject, plenty.slice(1)));
+  // The first chapter is finished: the second is what counts now.
+  assert.ok(!G.hasPlenty(subject, [...plenty, v("c1", seen(1)), v("c1", seen(2))]));
+  // Opened and skipped to the end isn't watched.
+  assert.ok(G.hasPlenty(subject, [...plenty, ...[1, 2].map(() => v("c1", { opens: 1, played: 20, done: true }))]));
+  const other = { ...subject, id: "s2", t: 2 };
+  const third = { ...subject, id: "s3", t: 3 };
+  assert.deepStrictEqual(G.hungry([subject, other, third], { s1: [v("c1", seen(5))], s2: [v("c1", seen(9))], s3: plenty }), { s1: 1, s2: 2 });
+});
