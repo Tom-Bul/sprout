@@ -348,3 +348,45 @@ test("a video between two subjects isn't asked about for ever", async () => {
   assert.deepStrictEqual(local["gp:Boat3"].not.length, 2);
   assert.ok(app.asked.length - n < 6, String(app.asked.length - n));
 });
+
+test("a backup from before the new name doesn't put videos under it", async () => {
+  const local = library([18, 16]);
+  const app = start(local);
+  await until(() => inChapters(local).length === 34);
+  await settled(app);
+  const boats = subjects(local).find((s) => s.name === "Boats");
+  const before = structuredClone(local["gp:Boat3"]);
+  await app.set({ [`gs:${boats.id}`]: { ...boats, name: "Old floating things", v: undefined } });
+  app.run("pump()");
+  await until(() => inChapters(local).length === 34 && subjects(local).every((s) => s.v === G.NAMING));
+  await settled(app);
+  // Boat 3 has no place now, and bread 3 stands under the boats in the backup.
+  await app.set({ "gp:Boat3": before, "gp:Bread3": { ...before }, "gs:gone": { id: "gone", name: "What's left", about: "x", core: ["Boat1"], t: 1 } });
+  assert.strictEqual((await app.run("BYT_GARDEN_LOG.totals()")).placed, 32);
+  const names = app.asked.filter((a) => a === "name").length;
+  app.run("pump()");
+  await until(() => inChapters(local).length === 34);
+  await settled(app);
+  const bread = subjects(local).find((s) => s.name === "Breads");
+  assert.deepStrictEqual([local["gp:Boat3"].s, local["gp:Bread3"].s, subjects(local).length], [boats.id, bread.id, 2]);
+  assert.strictEqual(app.asked.filter((a) => a === "name").length, names); // one video is no subject
+});
+
+test("a subject that's half one thing and half another splits, and doesn't disappear", async () => {
+  const local = library([60, 0]);
+  // They look alike to the small model: 18 about history, 18 about theology, 24 about neither.
+  const kind = (text) => ((n) => (n < 18 ? "History" : n < 36 ? "Theology" : "x"))(Number(text.match(/number (\d+)/)[1]));
+  const app = start(local, { says: {
+    // Sage names what most of the first ones are about, and the other one when that's refused.
+    name: (text) => { const n = (k) => text.split("\nWhich ONE")[0].split("\n").filter((l) => /^- /.test(l) && kind(l) === k && new RegExp(`^${k} \\|`, "m").test(text)).length; return `${n("History") >= n("Theology") ? "History" : "Theology"} | x.`; },
+    scout: (text, user) => (text.match(new RegExp(`^([a-z]) = ${kind(user)}:`, "m")) || [0, "x"])[1],
+    sage: (text, user) => (text.startsWith(`Subject: ${kind(user)}.`) ? "yes" : "no"),
+  } });
+  const ids = Object.keys(local).filter((k) => k.startsWith("lib:")).map((k) => k.slice(4));
+  await app.set({ "gs:old": { id: "old", name: "Ancient cultures and texts", about: "x", core: ids, t: 1 }, ...Object.fromEntries(ids.map((id) => [`gp:${id}`, { with: "old", near: "old", scout: "old", sage: "old", s: "old", t: 1 }])) });
+  app.run("pump()");
+  await until(() => placed(local).length === 36 && subjects(local).every((s) => s.v === G.NAMING));
+  await settled(app);
+  assert.deepStrictEqual(subjects(local).map((s) => s.name).sort(), ["History", "Theology"]);
+  for (const k of placed(local)) assert.strictEqual(local[`gs:${local[k].s}`].name, kind(local[`lib:${k.slice(3)}`].title));
+});

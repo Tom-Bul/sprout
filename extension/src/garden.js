@@ -220,10 +220,23 @@
     ["Geography", "Countries, cities, peoples and places on the map."],
     ["Languages", "How languages work, change and are learned."],
   ].map(([name, about]) => ({ name, about }));
+  const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+  // Sage's other words for the same shelves (the real one said "Religion and
+  // Belief" and "Ancient History"), or there would be two plants for one thing.
+  const ALSO = [
+    ["Theology", /\b(religio\w*|christian\w*|bibl\w*|theolog\w*|faith|spiritual\w*)\b/i],
+    ["History", /\b(history|ancient|civili[sz]ations?)\b/i],
+    ["Artificial intelligence", /\b(ai|machine learning)\b/i],
+    ["Game development", /\bgame (design|dev|making|creation)\b/i],
+    ["Programming", /\b(coding|software)\b/i],
+  ];
+  const onShelf = (name) => {
+    const also = SHELVES.some((s) => sameName(s.name, name)) ? null : ALSO.find(([, words]) => words.test(name));
+    return SHELVES.find((s) => sameName(s.name, also ? also[0] : name));
+  };
   // Goes up when subjects are named in another way: then those there are
   // already get looked at again.
   const NAMING = 2;
-  const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
 
   const clean = (s) => String(s || "").trim().replace(/^["'*\s]+|["'*\s.]+$/g, "");
   const readName = (body) => {
@@ -244,16 +257,21 @@
       read: (body) => {
         const own = readName(body);
         const name = own ? own.name : clean(said(body).split("\n")[0].split("|")[0]);
-        return SHELVES.find((s) => sameName(s.name, name)) || own;
+        return onShelf(name) || own;
       },
     };
   }
   // The subject of a group: { name, about }, or null when it's about nothing in
   // particular. At least half of a sample has to be really about it. The rest
-  // is voted out later, and may be a group of its own.
+  // is voted out later, and may be a group of its own. A group that's as much
+  // about one thing as about another (history and the Bible) passes for
+  // neither: then the better one is taken, if a third is about it and that's
+  // enough videos. Without it such a subject would disappear.
+  const FEWEST = 8;
   async function shelf(inside, sage) {
     const some = shuffle(inside, inside.length * 7 + 1);
     const refused = [];
+    let best = null;
     for (let round = 0; round < 2; round++) {
       const s = await sage(shelfRequest(some.slice(0, 30), refused));
       if (!s) continue;
@@ -262,8 +280,9 @@
       for (const v of sample) if ((await sage(fits(v, { ...s, id: "yes" }))) === "yes") yes++;
       if (yes >= sample.length / 2) return { name: s.name, about: s.about };
       refused.push(s.name);
+      if (!best || yes > best.yes) best = { yes, of: sample.length, s: { name: s.name, about: s.about } };
     }
-    return null;
+    return best && best.yes >= best.of / 3 && (best.yes / best.of) * inside.length >= FEWEST ? best.s : null;
   }
 
   // Sage names a bud, then has to find its videos in a mix by that name. A

@@ -140,6 +140,9 @@ test("a group gets a broad subject that most of it is really about", async () =>
   const history = shelver(["history"], () => true);
   assert.deepStrictEqual(await G.shelf(boats, history.ask), G.SHELVES[0]); // from the list, with its own sentence
   assert.deepStrictEqual(await G.shelf(boats, shelver(["Sailing | Boats at sea."], () => true).ask), { name: "Sailing", about: "Boats at sea" });
+  for (const [said, name] of [["Religion and Belief | x", "Theology"], ["Ancient History | x", "History"], ["AI | x", "Artificial intelligence"], ["Rainy Days | x", "Rainy Days"]]) {
+    assert.strictEqual((await G.shelf(boats, shelver([said], () => true).ask)).name, name);
+  }
   const few = shelver(["History", "Sailing | Boats at sea."], (v) => /"Boat 1\d?"/.test(v));
   assert.strictEqual(await G.shelf(boats, few.ask), null); // 7 of 16
   assert.match(few.asked[1], /Not History:/);

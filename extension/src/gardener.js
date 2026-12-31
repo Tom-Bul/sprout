@@ -58,10 +58,10 @@
   // A place in a subject that goes, moved to the one that stays, with your
   // answers. The chapters aren't the same ones, so those are asked again.
   function moveIn(p, kept) {
-    if (!p || !["s", "near", "wrong"].some((x) => kept.has(p[x]))) return p;
+    if (!p || !["s", "near", "wrong", "was"].some((x) => kept.has(p[x]))) return p;
     const { ch, chScout, chSage, ...rest } = p;
     const out = kept.has(p.s) ? rest : { ...p };
-    for (const x of ["s", "near", "scout", "sage", "wrong"]) if (kept.has(p[x])) out[x] = kept.get(p[x]);
+    for (const x of ["s", "near", "scout", "sage", "wrong", "was"]) if (kept.has(p[x])) out[x] = kept.get(p[x]);
     return out;
   }
 
@@ -80,7 +80,14 @@
       if (twin) kept.set(s.id, twin.id);
       else subjects.push(s);
     }
-    const known = new Set(subjects.map((s) => s.id));
+    const known = new Map(subjects.map((s) => [s.id, s]));
+    // A backup from before a subject got its new name brings back places under
+    // the old one: nobody asked about the new name yet.
+    const outdated = (p) => {
+      const s = p && known.get(p.s);
+      return !!s && !!s.renamed && String(p.with).split(",").some((t) => t.split("~")[0] === s.id && t !== token(s));
+    };
+    const old = [];
     const vecs = new Map();
     const reread = new Set();
     const places = new Map();
@@ -90,8 +97,12 @@
       const v = all[G.VEC + id];
       if (v && isId(v.v)) vecs.set(id, v);
       if (v && isId(v.v) && !v.themes && videos.get(id).themes.length) reread.add(id); // a full check named its themes since
+      if (outdated(all[G.PLACE + id])) {
+        old.push(G.PLACE + id);
+        continue;
+      }
       const p = moveIn(all[G.PLACE + id], kept);
-      if (p && typeof p === "object" && !(p.s && !known.has(p.s))) places.set(id, p);
+      if (p && typeof p === "object" && !(p.s && !known.has(p.s))) places.set(id, Array.isArray(p.not || []) ? p : { ...p, not: [] });
     }
     // A video the subject was named after, but that turned out not to be about
     // it, doesn't pull others in, and may be in a new group.
@@ -104,7 +115,7 @@
     // Lists of videos that aren't in the sorting now: they'd be out of date
     // once such a video is back.
     const away = Object.keys(all).filter((k) => k.startsWith(G.VEC) && all[k] && all[k].near && !vecs.has(k.slice(G.VEC.length)));
-    return { videos, subjects, vecs, reread, places, core, state, away, kept };
+    return { videos, subjects, vecs, reread, places, core, state, away, kept, old };
   }
 
   // The same, with near: what each video's five nearest belong to. Those five
@@ -114,6 +125,7 @@
   function lookNear() {
     const mine = comparing.then(async () => {
       const g = await look();
+      if (g.old.length) await store.remove(g.old);
       if (g.kept.size) {
         const keys = [...g.places.keys()].map((id) => G.PLACE + id);
         const moved = Object.entries(await store.get(keys)).map(([k, p]) => [k, p, moveIn(p, g.kept)]).filter(([, p, to]) => p !== to);
@@ -143,7 +155,8 @@
     return mine;
   }
   // Changes when a subject comes, goes or gets another name.
-  const withSubjects = (subjects) => subjects.map((s) => s.id + (s.renamed ? `~${s.renamed}` : "")).join();
+  const token = (s) => s.id + (s.renamed ? `~${s.renamed}` : "");
+  const withSubjects = (subjects) => subjects.map(token).join();
   const setState = async (change) => store.set({ garden: { ...((await store.get({ garden: {} })).garden || {}), ...change } });
 
   // ---------- 1. The small model reads the videos ----------
@@ -182,7 +195,9 @@
     const at = Date.now();
     await useModel(model);
     const sage = async (q) => q.read(await request("/api/chat", q.body(model), signal));
-    const name = group.length ? await G.shelf(group.map((id) => videos.get(id)), sage) : null;
+    // What's left of one that an old backup brought back is too little for a
+    // subject: its videos are asked about the others.
+    const name = group.length >= (old ? CHAPTERS_FROM : 1) ? await G.shelf(group.map((id) => videos.get(id)), sage) : null;
     if (signal.aborted) return;
     const same = name && subjects.find((s) => s !== old && s.v === G.NAMING && G.sameName(s.name, name.name));
     const kept = old && name && G.sameName(old.name, name.name);
