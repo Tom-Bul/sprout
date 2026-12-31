@@ -1191,6 +1191,11 @@ ytd-rich-section-renderer:has(ytd-inline-survey-renderer, ytd-rating-survey-rend
 ytd-item-section-renderer:has(> #contents > ytd-inline-survey-renderer) {
   display: none !important;
 }
+/* YouTube Playables, the row of instant games in the home feed (Tom,
+   2026-12-31). Every game and "View all" link to /playables. */
+ytd-rich-section-renderer:has(a[href^="/playables"], ytd-mini-game-card-view-model, mini-game-card-view-model) {
+  display: none !important;
+}
 /* Kinds of music in the ⋯ menu: no icons, so plain even padding. */
 .byt-menu-music .byt-menu-item {
   padding: 3px 9px;
