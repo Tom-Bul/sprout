@@ -55,16 +55,31 @@
     return { ...s, core: listOf(s.core, isId), chapters: chapters.length ? chapters : undefined, buds: listOf(s.buds, (b) => named(b) && isIds(b.ids)), budsRefused: listOf(s.budsRefused, isIds) };
   }
 
+  // A place in a subject that goes, moved to the one that stays, with your
+  // answers. The chapters aren't the same ones, so those are asked again.
+  function moveIn(p, kept) {
+    if (!p || !["s", "near", "wrong"].some((x) => kept.has(p[x]))) return p;
+    const { ch, chScout, chSage, ...rest } = p;
+    const out = kept.has(p.s) ? rest : { ...p };
+    for (const x of ["s", "near", "scout", "sage", "wrong"]) if (kept.has(p[x])) out[x] = kept.get(p[x]);
+    return out;
+  }
+
   // Everything the sorting knows, read afresh for each batch: marks, new
   // scores and restores in between count at once.
   async function look() {
     const items = (await libraryItems()).filter((i) => i.title && L.isGood(i.verdict) && !L.tender(i));
     const all = await store.get(null);
     const videos = new Map(items.map((i) => [i.id, { id: i.id, title: i.title, channel: i.channel, durationText: i.durationText, durationSec: i.durationSec, themes: i.verdict.themes || [], watch: i.watch, checked: !!(i.verdict.refined || i.verdict.user) }]));
-    const subjects = Object.entries(all).filter(([k, s]) => k.startsWith(G.SUBJECT) && named(s)).map(([, s]) => whole(s)).sort((a, b) => a.t - b.t)
-      // A backup restored into a sorted library can bring a subject that's
-      // here already: the older one stays, and its videos are asked again.
-      .filter((s, i, list) => list.findIndex((o) => o.name.toLowerCase() === s.name.toLowerCase()) === i);
+    // A backup restored into a sorted library can bring a subject that's here
+    // already: the older one stays, and takes over the other's videos.
+    const subjects = [];
+    const kept = new Map(); // <subject that goes>: the one that stays
+    for (const s of Object.entries(all).filter(([k, s]) => k.startsWith(G.SUBJECT) && named(s)).map(([, s]) => whole(s)).sort((a, b) => a.t - b.t)) {
+      const twin = subjects.find((o) => o.name.toLowerCase() === s.name.toLowerCase());
+      if (twin) kept.set(s.id, twin.id);
+      else subjects.push(s);
+    }
     const known = new Set(subjects.map((s) => s.id));
     const vecs = new Map();
     const reread = new Set();
@@ -75,7 +90,7 @@
       const v = all[G.VEC + id];
       if (v && isId(v.v)) vecs.set(id, v);
       if (v && isId(v.v) && !v.themes && videos.get(id).themes.length) reread.add(id); // a full check named its themes since
-      const p = all[G.PLACE + id];
+      const p = moveIn(all[G.PLACE + id], kept);
       if (p && typeof p === "object" && !(p.s && !known.has(p.s))) places.set(id, p);
     }
     const state = { readAt: 0, grouped: 0, refused: [], ...(all.garden || {}) };
@@ -83,7 +98,7 @@
     // Lists of videos that aren't in the sorting now: they'd be out of date
     // once such a video is back.
     const away = Object.keys(all).filter((k) => k.startsWith(G.VEC) && all[k] && all[k].near && !vecs.has(k.slice(G.VEC.length)));
-    return { videos, subjects, vecs, reread, places, core, state, away };
+    return { videos, subjects, vecs, reread, places, core, state, away, kept };
   }
 
   // The same, with near: what each video's five nearest belong to. Those five
@@ -93,6 +108,11 @@
   function lookNear() {
     const mine = comparing.then(async () => {
       const g = await look();
+      if (g.kept.size) {
+        const keys = [...g.places.keys()].map((id) => G.PLACE + id);
+        const moved = Object.entries(await store.get(keys)).map(([k, p]) => [k, p, moveIn(p, g.kept)]).filter(([, p, to]) => p !== to);
+        if (moved.length) await store.set(Object.fromEntries(moved.map(([k, , to]) => [k, to])));
+      }
       const near = new Map();
       for (const [id, v] of g.vecs) if (Array.isArray(v.near) && v.near.every((n) => Array.isArray(n) && isId(n[0]) && Number.isFinite(n[1]))) near.set(id, v.near.map((n) => [...n]));
       const changed = await G.nearLists([...g.vecs.keys()], near, (id) => G.unpack(g.vecs.get(id).v), breathe);

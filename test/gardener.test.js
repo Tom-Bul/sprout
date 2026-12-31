@@ -265,15 +265,23 @@ test("a video no check will take doesn't hold the pages back", async () => {
   assert.deepStrictEqual([...(await app.run("BYT_GARDEN_WANTS()")).keys()], []);
 });
 
-test("a restored subject that's here already doesn't stand there twice", async () => {
+test("a restored subject that's here already hands its videos and your answers over", async () => {
   const local = library([18, 16]);
   const app = start(local);
   await until(() => inChapters(local).length === 34);
   await settled(app);
   const boats = subjects(local).find((s) => s.name === "Boats");
-  await app.set({ "gs:twin": { ...boats, id: "twin", t: boats.t + 1 }, "gp:Boat3": { ...local["gp:Boat3"], s: "twin", ch: "c1" } });
-  assert.strictEqual((await app.run("BYT_GARDEN_LOG.totals()")).subjects, 2);
+  await app.send({ type: "gardenCheck", id: "Boat4", answer: "right" });
+  await app.send({ type: "gardenCheck", id: "Boat5", answer: "unsure" });
+  await app.send({ type: "gardenCheck", id: "Boat6", answer: "wrong" });
+  // The older one comes from the backup, and all videos are in the newer one.
+  await app.set({ "gs:twin": { ...boats, id: "twin", name: "boats", chapters: undefined, t: boats.t - 1 } });
+  const n = app.asked.length;
+  assert.deepStrictEqual(((g) => [g.subjects, g.placed, g.right, g.unsure, g.checked])(await app.run("BYT_GARDEN_LOG.totals()")), [2, 33, 1, 1, 2]);
   app.run("pump()");
-  await until(() => local["gp:Boat3"].s === boats.id && local["gp:Boat3"].ch);
-  assert.strictEqual((await app.run("BYT_GARDEN_LOG.list()")).subjects[0].videos + (await app.run("BYT_GARDEN_LOG.list()")).subjects[1].videos, 34);
+  await until(() => inChapters(local).length === 33);
+  await settled(app);
+  assert.deepStrictEqual(app.asked.slice(n).filter((a) => ["scout", "sage", "embed", "name"].includes(a)), []); // only the chapters
+  assert.deepStrictEqual([local["gp:Boat4"].s, local["gp:Boat4"].right, local["gp:Boat5"].unsure, local["gp:Boat6"].wrong], ["twin", true, true, "twin"]);
+  assert.ok(!placed(local).some((k) => local[k].s === boats.id));
 });

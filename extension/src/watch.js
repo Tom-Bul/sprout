@@ -88,9 +88,11 @@
 
   function start() {
     const id = videoId();
-    if (id && location.hash === JUST_LOOKING) looking.add(id);
     if (current && current.id === id) return;
     flush(true);
+    // Opened again as usual in the same tab, it counts.
+    if (location.hash === JUST_LOOKING) looking.add(id);
+    else looking.delete(id);
     current = id ? { id, at: Date.now(), lastTime: null, played: 0, sentOpen: false } : null;
     clearInterval(timer);
     clearTimeout(first);
