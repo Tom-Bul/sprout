@@ -187,28 +187,100 @@
     };
   }
 
-  // Sage names a group, then has to find its videos in a mix by that name. A
-  // name that fails gets one more try, then the group stays without one.
+  // A subject is as broad as a shelf in a bookshop: History, not "ancient
+  // cultures" (Tom, 2026-12-31). Narrower things are its chapters. Where one of
+  // these fits it's taken, so two groups about the past become one plant.
+  const SHELVES = [
+    ["History", "What happened in the past, from ancient peoples to modern times."],
+    ["Theology", "God, the Bible, faith and what religions teach."],
+    ["Philosophy", "Thinkers and their ideas about truth, meaning and how to live."],
+    ["Psychology", "How the mind works, feelings, behaviour and mental health."],
+    ["Self-improvement", "Habits, discipline, learning and becoming a better person."],
+    ["Health", "The body, food, sleep, training and medicine."],
+    ["Society and politics", "Governments, laws, culture and how people live together."],
+    ["Economics", "Money, markets, trade and why countries get rich or poor."],
+    ["Business", "Starting and running a company, marketing and selling."],
+    ["Mathematics", "Numbers, proofs, shapes and statistics."],
+    ["Physics", "Matter, energy, forces and how the universe works."],
+    ["Space", "Planets, stars, rockets and astronomy."],
+    ["Biology", "Living things, cells, genes and evolution."],
+    ["Nature", "Animals, plants, landscapes and the climate."],
+    ["Engineering", "How machines, buildings and electronics are designed and built."],
+    ["Programming", "Writing software, languages, tools and how computers work."],
+    ["Artificial intelligence", "How AI works, how it's used and what it changes."],
+    ["Game development", "Designing, programming and publishing video games."],
+    ["Design", "How things are made clear, useful and good to look at."],
+    ["Art", "Drawing, painting, sculpture, animation and artists."],
+    ["Film", "How films are made, and what they mean."],
+    ["Literature", "Books, stories, poems and writing."],
+    ["Music theory", "How music works, playing an instrument and composing."],
+    ["Crafts", "Making and repairing things by hand, in wood, metal or cloth."],
+    ["Self-sufficiency", "Living off the land, gardening, building and survival."],
+    ["Cooking", "Recipes, techniques and where food comes from."],
+    ["Geography", "Countries, cities, peoples and places on the map."],
+    ["Languages", "How languages work, change and are learned."],
+  ].map(([name, about]) => ({ name, about }));
+  // Goes up when subjects are named in another way: then those there are
+  // already get looked at again.
+  const NAMING = 2;
+  const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+
   const clean = (s) => String(s || "").trim().replace(/^["'*\s]+|["'*\s.]+$/g, "");
-  function nameRequest(inside, outside, taken, history = [], within = null) {
-    const how = within
-      ? "Name the smaller topic the first ones share: the most exact thing they are all about, in 1 to 4 plain words. If they share one person, place, work or thing, use that."
-      : "Name the subject the first ones share, in 1 to 4 plain words, as you would name a shelf in a library: wide enough for all of them, too narrow for the others.";
+  const readName = (body) => {
+    const [name, about] = said(body).split("\n")[0].split("|").map(clean);
+    return name && about && name.length <= 40 ? { name, about: about.slice(0, 160) } : null;
+  };
+  function shelfRequest(videos, refused) {
     return {
       body: ask(
         [
           {
             role: "user",
-            content: `${within ? `Someone is exploring "${within}". ` : ""}These videos belong together:\n${inside.slice(0, 15).map((v) => `- ${short(v)}`).join("\n")}\nThese are not part of it:\n${outside.slice(0, 10).map((v) => `- ${short(v)}`).join("\n") || "- (none)"}\n${how} No words like journey, exploration, world of, concept. Then say in one plain sentence of at most 15 words what is in it.\nGood examples:\nWooden boats | How boats are designed, built, repaired and sailed.\nThe weather | Clouds, storms, forecasts and how the climate works.${taken.length ? `\nAlready taken: ${taken.join(", ")}.` : ""}\nWrite only: name | sentence`,
+            content: `A computer grouped these videos, so some don't belong:\n${videos.map((v) => `- ${short(v)}${(v.themes || []).length ? ` (${v.themes.join(", ")})` : ""}`).join("\n")}\nWhich ONE broad subject are most of them really about? Leave the odd ones out: don't look for something that covers them too.\nTake one of these when it fits most of them:\n${SHELVES.filter((s) => !refused.includes(s.name)).map((s) => `${s.name} | ${s.about}`).join("\n")}\nOnly when none does, write your own: a subject one can study, 1 to 3 plain words, as broad as those, then what belongs there in one plain sentence of at most 15 words.${refused.length ? `\nNot ${refused.join(" or ")}: too few of them are about that.` : ""}\nWrite only one line: name | sentence`,
+          },
+        ],
+        60
+      ),
+      read: (body) => {
+        const own = readName(body);
+        const name = own ? own.name : clean(said(body).split("\n")[0].split("|")[0]);
+        return SHELVES.find((s) => sameName(s.name, name)) || own;
+      },
+    };
+  }
+  // The subject of a group: { name, about }, or null when it's about nothing in
+  // particular. At least half of a sample has to be really about it. The rest
+  // is voted out later, and may be a group of its own.
+  async function shelf(inside, sage) {
+    const some = shuffle(inside, inside.length * 7 + 1);
+    const refused = [];
+    for (let round = 0; round < 2; round++) {
+      const s = await sage(shelfRequest(some.slice(0, 30), refused));
+      if (!s) continue;
+      const sample = some.slice(0, 16);
+      let yes = 0;
+      for (const v of sample) if ((await sage(fits(v, { ...s, id: "yes" }))) === "yes") yes++;
+      if (yes >= sample.length / 2) return { name: s.name, about: s.about };
+      refused.push(s.name);
+    }
+    return null;
+  }
+
+  // Sage names a bud, then has to find its videos in a mix by that name. A
+  // name that fails gets one more try, then the group stays without one.
+  function nameRequest(inside, outside, taken, history, within) {
+    return {
+      body: ask(
+        [
+          {
+            role: "user",
+            content: `Someone is exploring "${within}". These videos belong together:\n${inside.slice(0, 15).map((v) => `- ${short(v)}`).join("\n")}\nThese are not part of it:\n${outside.slice(0, 10).map((v) => `- ${short(v)}`).join("\n") || "- (none)"}\nName the smaller topic the first ones share: the most exact thing they are all about, in 1 to 4 plain words. If they share one person, place, work or thing, use that. No words like journey, exploration, world of, concept. Then say in one plain sentence of at most 15 words what is in it.\nGood examples:\nWooden boats | How boats are designed, built, repaired and sailed.\nThe weather | Clouds, storms, forecasts and how the climate works.${taken.length ? `\nAlready taken: ${taken.join(", ")}.` : ""}\nWrite only: name | sentence`,
           },
           ...history,
         ],
         60
       ),
-      read: (body) => {
-        const [name, about] = said(body).split("\n")[0].split("|").map(clean);
-        return name && about && name.length <= 40 ? { name, about: about.slice(0, 160) } : null;
-      },
+      read: readName,
     };
   }
   function pickRequest(subject, mix) {
@@ -345,7 +417,7 @@
 
   // sage: (request) => what its read() made of the answer. Returns
   // { name, about } or null.
-  async function nameGroup(inside, others, taken, sage, within = null) {
+  async function nameGroup(inside, others, taken, sage, within) {
     const seed = inside.length * 7 + others.length + 1;
     const known = new Set(taken.map((t) => t.toLowerCase()));
     const some = shuffle(inside, seed);
@@ -372,7 +444,7 @@
     return null;
   }
 
-  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, NONE, MOST, describe, pack, unpack, likeness, groups, nearLists, agreed, which, fits, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, hasPlenty, hungry };
+  const api = { MODEL, VEC, SUBJECT, PLACE, ALIKE, ENOUGH, NONE, MOST, describe, pack, unpack, likeness, groups, nearLists, agreed, which, fits, NAMING, SHELVES, sameName, shelf, nameGroup, chaptersRequest, chapterOf, budGroups, BUD, hasPlenty, hungry };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BYT_GARDEN = api;
 })(globalThis);

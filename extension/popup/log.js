@@ -206,6 +206,7 @@ async function renderGarden() {
     `${g.inChapters} in a chapter`,
     `${g.buds} ${g.buds === 1 ? "bud" : "buds"}`,
     g.checked ? `right: ${g.right} of the ${g.checked} you checked (${Math.round((g.right / g.checked) * 100)}%)` : "none checked by you yet",
+    g.before && g.before.checked ? `before the subjects got broader names: right: ${g.before.right} of ${g.before.checked}` : null,
     g.unsure ? `you weren't sure: ${g.unsure}` : null,
   ].filter(Boolean).join(" · ");
   const list = await browser.runtime.sendMessage({ type: "gardenList" }).catch(() => null);

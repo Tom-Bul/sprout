@@ -56,7 +56,7 @@ function start(local, { small = true, says = {}, playing = false, embedMs = 0 } 
       if (/^Someone wants to grow in this subject/.test(text)) return say("chapters", ["One", "Two", "Three", "Four", "Five"].map((w) => `Question ${w}? | kind ${w}`).join("\n"));
       if (/has these chapters:/.test(text)) return say(body.model === F.DEFAULT_MODEL ? "scout-chapter" : "sage-chapter", "abcde"[user.match(/number (\d+)/)[1] % 5]);
       if (/^Someone is exploring/.test(text)) return say("bud", "Oars | Oars of all kinds.");
-      if (/^These videos belong together/.test(text)) return say("name", `${text.match(/- (\w+)/)[1]}s | All about it.`);
+      if (/^A computer grouped these/.test(text)) return say("name", `${text.match(/- (\w+)/)[1]}s | All about it.`);
       if (/^Subject: .*\nVideos:/.test(text)) return say("pick", text.split("\n").filter((l) => /^\d/.test(l) && l.includes(text.match(/^Subject: (\w+)s\./)[1])).map((l) => parseInt(l, 10)).join(", "));
       if (/^Put a YouTube video into one subject/.test(text)) return say("scout", (text.match(new RegExp(`^([a-z]) = ${user.match(/"(\w+)/)[1]}s:`, "m")) || [0, "x"])[1]);
       if (/^Subject: /.test(text)) return say("sage", "yes");
@@ -140,8 +140,8 @@ test("a video Sage isn't sure about waits without a subject", async () => {
 
 test("a group Sage can't name isn't asked about again until it has grown", async () => {
   const local = library([18, 4]);
-  const app = start(local, { says: { pick: () => "none" } });
-  await until(() => (local.garden || {}).refused);
+  const app = start(local, { says: { sage: () => "no" } });
+  await until(() => ((local.garden || {}).refused || []).length);
   await settled(app);
   assert.strictEqual(app.asked.filter((a) => a === "name").length, 2);
   assert.strictEqual(subjects(local).length, 0);
@@ -284,4 +284,67 @@ test("a restored subject that's here already hands its videos and your answers o
   assert.deepStrictEqual(app.asked.slice(n).filter((a) => ["scout", "sage", "embed", "name"].includes(a)), []); // only the chapters
   assert.deepStrictEqual([local["gp:Boat4"].s, local["gp:Boat4"].right, local["gp:Boat5"].unsure, local["gp:Boat6"].wrong], ["twin", true, true, "twin"]);
   assert.ok(!placed(local).some((k) => local[k].s === boats.id));
+});
+
+test("a subject with an old name gets a new one, and your answers aren't lost", async () => {
+  const local = library([18, 16]);
+  const app = start(local);
+  await until(() => inChapters(local).length === 34);
+  await settled(app);
+  const boats = subjects(local).find((s) => s.name === "Boats");
+  const bread = subjects(local).find((s) => s.name === "Breads");
+  await app.send({ type: "gardenCheck", id: "Boat4", answer: "right" });
+  await app.send({ type: "gardenCheck", id: "Boat5", answer: "unsure" });
+  await app.send({ type: "gardenCheck", id: "Boat6", answer: "wrong" });
+  await app.send({ type: "gardenCheck", id: "Bread6", answer: "wrong" });
+  // As 0.42 left them: no v. The boats' name was a vague one, the breads' is the same as now.
+  await app.set({ [`gs:${boats.id}`]: { ...boats, name: "Old floating things", v: undefined }, [`gs:${bread.id}`]: { ...bread, v: undefined } });
+  app.run("pump()");
+  await until(() => inChapters(local).length === 33 && subjects(local).every((s) => s.v === G.NAMING));
+  await settled(app);
+  assert.deepStrictEqual(subjects(local).map((s) => [s.id, s.name]), [[boats.id, "Boats"], [bread.id, "Breads"]]);
+  assert.deepStrictEqual([local["gp:Boat4"].right, local["gp:Boat4"].was, local["gp:Boat5"].unsure, local["gp:Boat6"].s], [true, undefined, undefined, boats.id]);
+  assert.strictEqual(local["gp:Bread6"].wrong, bread.id); // the same name, so still wrong
+  const { garden } = await app.send({ type: "getLog" });
+  assert.deepStrictEqual([garden.before, garden.right, garden.checked], [{ right: 1, checked: 2 }, 1, 2]);
+});
+
+test("two subjects that turn out to be the same become one", async () => {
+  const local = library([18, 16]);
+  const app = start(local, { says: { name: () => "History", scout: (text, user) => (/^a = History/m.test(text) ? "a" : "x") } });
+  await until(() => inChapters(local).length === 34);
+  await settled(app);
+  assert.deepStrictEqual(subjects(local).map((s) => [s.name, s.core.length]), [["History", 34]]);
+});
+
+test("what isn't about the subject of its group drops out, and is a group of its own", async () => {
+  const local = library([48, 0]);
+  // They look alike to the small model, but every third one is a boat race.
+  const race = (text) => Number(text.match(/number (\d+)/)[1]) % 3 === 0;
+  const app = start(local, { says: {
+    name: (text) => (text.split("\n").some((l) => /^- Boat/.test(l) && !race(l)) ? "Boats | Building them." : "Races | Boat races."),
+    scout: (text, user) => { const m = text.match(race(user) ? /^([a-z]) = Races/m : /^([a-z]) = Boats/m); return m ? m[1] : "x"; },
+    sage: (text, user) => (/^Subject: Races/.test(text) === race(user) ? "yes" : "no"),
+  } });
+  await until(() => placed(local).length === 48);
+  await settled(app);
+  const races = subjects(local).find((s) => s.name === "Races");
+  assert.strictEqual(subjects(local).length, 2);
+  assert.ok(placed(local).every((k) => (local[k].s === races.id) === race(local[`lib:${k.slice(3)}`].title)));
+});
+
+test("a video between two subjects isn't asked about for ever", async () => {
+  const local = library([18, 16]);
+  // Boat 3: the boats were named after it, Scout agrees, Sage says no. The
+  // videos most like it are about bread, and there Scout says boats.
+  const app = start(local, { says: { sage: (text, user) => (/Boat number 3"/.test(user) ? "no" : "yes") } });
+  await until(() => placed(local).length === 33);
+  await settled(app);
+  const n = app.asked.length;
+  delete local["gp:Boat3"];
+  await app.set({ "gv:Boat3": { ...local["gv:Boat3"], near: ["Bread1", "Bread2", "Bread4", "Bread5", "Bread6"].map((id) => [id, 0.9]) } });
+  app.run("pump()");
+  await settled(app);
+  assert.deepStrictEqual(local["gp:Boat3"].not.length, 2);
+  assert.ok(app.asked.length - n < 6, String(app.asked.length - n));
 });

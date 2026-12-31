@@ -103,7 +103,7 @@ const sage = (names, finds) => {
       const { messages } = q.body("sage");
       asked.push(messages);
       const text = messages[0].content;
-      if (/^These videos/.test(text)) return q.read(answer(names.shift()));
+      if (/^Someone is exploring/.test(text)) return q.read(answer(names.shift()));
       return q.read(answer(text.split("\n").filter((l) => /^\d+\. /.test(l) && finds(l)).map((l) => parseInt(l, 10)).join(", ")));
     },
   };
@@ -111,19 +111,40 @@ const sage = (names, finds) => {
 
 test("a name counts when its videos are found back by it", async () => {
   const s = sage(["Boats | How boats are built."], (l) => /Boat/.test(l));
-  assert.deepStrictEqual(await G.nameGroup(boats, bread, [], s.ask), { name: "Boats", about: "How boats are built" });
+  assert.deepStrictEqual(await G.nameGroup(boats, bread, [], s.ask, "Water"), { name: "Boats", about: "How boats are built" });
   assert.strictEqual(s.asked.length, 2);
 });
 
 test("a name that fits everything, or is taken, gets one more try and is then refused", async () => {
   const wide = sage(["Things | All.", "Stuff | All."], () => true);
-  assert.strictEqual(await G.nameGroup(boats, bread, [], wide.ask), null);
+  assert.strictEqual(await G.nameGroup(boats, bread, [], wide.ask, "Water"), null);
   assert.strictEqual(wide.asked.length, 4);
   assert.match(wide.asked[2][2].content, /wrongly lets in/);
   const taken = sage(["Boats | Again.", "Sailing | Boats at sea."], (l) => /Boat/.test(l));
-  assert.strictEqual((await G.nameGroup(boats, bread, ["boats"], taken.ask)).name, "Sailing");
+  assert.strictEqual((await G.nameGroup(boats, bread, ["boats"], taken.ask, "Water")).name, "Sailing");
   const mute = sage(["I can't", ""], () => true);
-  assert.strictEqual(await G.nameGroup(boats, bread, [], mute.ask), null);
+  assert.strictEqual(await G.nameGroup(boats, bread, [], mute.ask, "Water"), null);
+});
+
+// A Sage that takes these shelves and says yes to titles that match.
+const shelver = (names, about) => {
+  const asked = [];
+  return { asked, ask: async (q) => {
+    const { messages } = q.body("sage");
+    if (!/^A computer grouped/.test(messages[0].content)) return q.read(answer(about(messages[1].content) ? "yes" : "no"));
+    asked.push(messages[0].content);
+    return q.read(answer(names.shift()));
+  } };
+};
+test("a group gets a broad subject that most of it is really about", async () => {
+  const history = shelver(["history"], () => true);
+  assert.deepStrictEqual(await G.shelf(boats, history.ask), G.SHELVES[0]); // from the list, with its own sentence
+  assert.deepStrictEqual(await G.shelf(boats, shelver(["Sailing | Boats at sea."], () => true).ask), { name: "Sailing", about: "Boats at sea" });
+  const few = shelver(["History", "Sailing | Boats at sea."], (v) => /"Boat 1\d?"/.test(v));
+  assert.strictEqual(await G.shelf(boats, few.ask), null); // 7 of 16
+  assert.match(few.asked[1], /Not History:/);
+  assert.ok(!/^History \|/m.test(few.asked[1]));
+  assert.strictEqual(await G.shelf(boats, shelver(["", "I can't tell"], () => true).ask), null);
 });
 
 test("only a plain yes from Sage counts", () => {
