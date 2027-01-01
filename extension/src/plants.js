@@ -8,7 +8,7 @@
   const { look, inSubject, request, setState } = BYT_GARDENER;
   const READY = 2; // chapters to choose from when one is finished
   const AGAIN_AT = 3; // new videos before Sage tries a subject again
-  const POOLS = 2; // tries in one turn: another part of the page may need the AI
+  const POOLS = 3; // tries in one turn: another part of the page may need the AI
 
   const allPlants = (all) => Object.entries(all).filter(([k]) => k.startsWith(C.PLANT)).map(([, p]) => C.whole(p)).filter(Boolean);
   // One change at a time, on what's saved at that moment: Sage's new chapters

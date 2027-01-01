@@ -13,9 +13,14 @@
   const IN_PART = 3;
   const LONGEST = 2 * 3600; // a whole audiobook isn't one step of a chapter
   const POOL = 14; // as many as Sage can look at with care
+  const FROM_ONE = 5;
   // How alike the videos of a pool are: the tightest that's big enough.
   const TIGHT = [0.62, 0.58, 0.54, 0.5, 0.46];
 
+  // "The Boats" and "@theboats" are one channel: YouTube gives now one, now the
+  // other.
+  const channel = (v) => String(v.channel || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  const channels = (videos) => new Set(videos.map(channel)).size;
   // The videos a chapter could be written about, best first: lists of ids.
   // videos: [{ id, channel, durationSec, vec }].
   async function pools(videos) {
@@ -25,13 +30,22 @@
       for (const g of await G.groups(fit.map((v) => v.vec), alike)) {
         if (g.length < FEWEST) continue;
         const list = g.map((i) => fit[i]);
-        if (new Set(list.map((v) => v.channel)).size < 2) continue;
+        if (channels(list) < 2) continue;
         const ids = list.map((v) => v.id);
         if (found.some((f) => ids.filter((id) => f.includes(id)).length > f.length / 2)) continue;
-        // The ones closest to the middle of a big group.
-        const mid = new Float32Array(list[0].vec.length);
-        for (const v of list) v.vec.forEach((x, d) => (mid[d] += x));
-        found.push([...list].sort((a, b) => G.likeness(b.vec, mid) - G.likeness(a.vec, mid)).slice(0, POOL).map((v) => v.id));
+        // The ones closest to the middle of a big group, and not all from the
+        // channel that's seen most. Then the same with the rest of the group.
+        for (let rest = list, tries = 0; rest.length >= FEWEST && tries < 3; tries++) {
+          const mid = new Float32Array(rest[0].vec.length);
+          for (const v of rest) v.vec.forEach((x, d) => (mid[d] += x));
+          const count = {};
+          const pool = [...rest]
+            .sort((a, b) => G.likeness(b.vec, mid) - G.likeness(a.vec, mid))
+            .filter((v) => (count[channel(v)] = (count[channel(v)] || 0) + 1) <= FROM_ONE)
+            .slice(0, POOL);
+          if (pool.length >= FEWEST && channels(pool) > 1) found.push(pool.map((v) => v.id));
+          rest = rest.filter((v) => !pool.includes(v));
+        }
       }
     }
     return found;
@@ -99,7 +113,7 @@
     for (const seed of [1, 2]) {
       const read = await sage(chapterRequest(s, seed === 1 ? videos : G.shuffle(videos, seed), before, taken));
       const ch = read && trimmed(read, () => true);
-      if (!ch || taken.some((q) => same(q, ch.q)) || new Set(idsOf(ch).map((id) => byId.get(id).channel)).size < 2) continue;
+      if (!ch || taken.some((q) => same(q, ch.q)) || channels(idsOf(ch).map((id) => byId.get(id))) < 2) continue;
       const good = new Set();
       for (const p of ch.parts) for (const id of p.ids) if ((await sage(helps(byId.get(id), ch.q, p.name))) || (await sage(helps(byId.get(id), ch.q)))) good.add(id);
       if (good.size > idsOf(ch).length / 2) return trimmed(ch, (id) => good.has(id)) || ch;

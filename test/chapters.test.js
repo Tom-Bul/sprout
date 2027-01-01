@@ -35,6 +35,7 @@ test("a chapter whose videos mostly don't help isn't made", async () => {
 test("no chapter from too few videos, one channel, or a question it had before", async () => {
   assert.strictEqual(await C.write({ name: "Boats" }, videos(8), sage("QUESTION: x?\nPART 1: a | 1, 2\nPART 2: b | 3, 4")), null);
   assert.strictEqual(await C.write({ name: "Boats" }, videos(8).map((v) => ({ ...v, channel: "C" })), sage(answer)), null);
+  assert.strictEqual(await C.write({ name: "Boats" }, videos(8).map((v, i) => ({ ...v, channel: i % 2 ? "@theboats" : "The Boats" })), sage(answer)), null);
   assert.strictEqual(await C.write({ name: "Boats" }, videos(8), sage(answer), "Old?", ["how do boats float"]), null);
   assert.strictEqual(await C.write({ name: "Boats" }, videos(8), sage("I can't do that.")), null);
 });
@@ -45,6 +46,8 @@ test("a pool holds videos that are alike, from two channels, none too long", asy
   const [ids] = await C.pools([...near, ...far]);
   assert.deepStrictEqual([...ids].sort(), near.map((v) => v.id).sort());
   assert.strictEqual((await C.pools(near.map((v) => ({ ...v, channel: "C" })))).length, 0);
+  // Most from one channel: five of those at most.
+  assert.strictEqual((await C.pools(near.map((v, i) => ({ ...v, channel: i ? "C" : "D" }))))[0].length, 6);
   assert.strictEqual((await C.pools(near.map((v) => ({ ...v, durationSec: 3 * 3600 })))).length, 0);
 });
 test("planting takes the first chapter, and three plants grow at a time", () => {
