@@ -636,3 +636,47 @@ test("plants are in the backup, and come back without losing the ones here", asy
   await start(seeded).run("importBackupData")(data);
   assert.strictEqual(plantOf(seeded).chapters.length, 1);
 });
+// A plant with one finished round and the next chapter begun, and two backups:
+// from right after planting and from now.
+async function grown(local) {
+  const app = start(local);
+  const backup = () => structuredClone(Object.fromEntries(Object.entries(local).filter(([k]) => app.run("keepInBackup")(k))));
+  await until(() => Object.keys(local).some((k) => k.startsWith("pl:") && local[k].next.length));
+  await settled(app);
+  let g = await app.send({ type: "garden" });
+  const id = g.seeds.find((s) => s.ready).id;
+  g = await app.send({ type: "gardenDo", do: "plant", id });
+  const early = backup();
+  const [first] = g.plants[0].chapters;
+  for (const p of first.parts) await app.set(watch(p.videos[0].id));
+  await app.send({ type: "gardenDo", do: "finish", id, ch: first.id });
+  await until(() => local[`pl:${id}`].next.length, 2000);
+  await settled(app);
+  g = await app.send({ type: "gardenDo", do: "pick", id, ch: local[`pl:${id}`].next[0].id });
+  assert.ok(g.done);
+  return { app, id, early, late: backup() };
+}
+const states = (p) => p.chapters.map((c) => [c.state, c.rounds.length]);
+test("an older backup first, then the newer one: the ring comes back", async () => {
+  const { id, early, late } = await grown(channels(library([40])));
+  const fresh = {};
+  const app = start(fresh);
+  await app.run("importBackupData")(early);
+  await app.run("importBackupData")(late);
+  assert.deepStrictEqual(states(fresh[`pl:${id}`]), [["done", 1], ["growing", 0]]);
+});
+test("a backup into a library with its own plant of the same subject: one plant, every chapter", async () => {
+  const { late } = await grown(channels(library([40])));
+  const local = channels(library([40]));
+  const app = start(local);
+  await until(() => Object.keys(local).some((k) => k.startsWith("pl:") && local[k].next.length));
+  await settled(app);
+  await app.send({ type: "gardenDo", do: "plant", id: (await app.send({ type: "garden" })).seeds[0].id });
+  await app.run("importBackupData")(late);
+  app.run("scheduleReview(0)");
+  const plants = () => Object.keys(local).filter((k) => k.startsWith("pl:") && local[k].t > 0);
+  await until(() => plants().length === 1);
+  await settled(app);
+  assert.strictEqual(plants().length, 1);
+  assert.deepStrictEqual(states(local[plants()[0]]).sort(), [["done", 1], ["growing", 0], ["waiting", 0]]);
+});

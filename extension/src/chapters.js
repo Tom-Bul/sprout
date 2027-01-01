@@ -201,18 +201,35 @@
   function joined(mine, theirs) {
     if (!theirs || !(theirs.t > 0)) return mine;
     if (!mine || !(mine.t > 0)) return theirs;
-    const more = (theirs.chapters || []).filter((c) => !mine.chapters.some((m) => m.id === c.id));
-    const busy = !!growing(mine);
-    return { ...mine, t: Math.min(mine.t, theirs.t), early: [...new Set([...(mine.early || []), ...(theirs.early || [])])], chapters: [...more.map((c) => (busy && c.state === GROWING ? { ...c, state: WAITING, waitAt: c.t, found: [] } : c)), ...mine.chapters].sort((a, b) => a.t - b.t) };
+    const twin = new Map((theirs.chapters || []).map((c) => [c.id, c]));
+    // The same chapter in both: where it got further, so a ring is never lost.
+    const own = mine.chapters.map((m) => (m.state !== DONE && (twin.get(m.id) || {}).state === DONE ? twin.get(m.id) : m));
+    const more = [...twin.values()].filter((c) => !own.some((m) => m.id === c.id));
+    const busy = own.some((c) => c.state === GROWING);
+    return { ...mine, t: Math.min(mine.t, theirs.t), early: [...new Set([...(mine.early || []), ...(theirs.early || [])])], chapters: [...more.map((c) => (busy && c.state === GROWING ? { ...c, state: WAITING, waitAt: c.t, found: [] } : c)), ...own].sort((a, b) => a.t - b.t) };
+  }
+  // Plants that come back from a backup, beside the ones here: no more than
+  // three grow, and each has its own colour while there are enough.
+  function settled(back, here) {
+    const all = here.filter(isPlant);
+    return [...back].sort((a, b) => a.t - b.t).map((p) => {
+      if (!isPlant(p)) return p;
+      const used = all.map((o) => o.colour);
+      const to = { ...p, ...(all.filter(isAwake).length >= AWAKE ? { asleep: true } : {}), colour: used.includes(p.colour) ? COLOURS.find((c) => !used.includes(c)) || p.colour : p.colour };
+      all.push(to);
+      return to;
+    });
   }
   // A record someone edited, or half of one, never breaks the page.
   function whole(p) {
     const list = (x) => (Array.isArray(x) ? x : []);
-    const chapters = (x) => list(x).filter((c) => c && typeof c.id === "string" && typeof c.q === "string" && c.vids && Array.isArray(c.parts)).map((c) => ({ ...c, parts: c.parts.filter((q) => q && Array.isArray(q.ids)).map((q) => ({ ...q, ids: q.ids.filter((id) => c.vids[id]) })) }));
+    const copies = (x) => Object.fromEntries(Object.entries(x).filter(([, v]) => v && typeof v === "object").map(([id, v]) => [id, v.parts && !Array.isArray(v.parts) ? { ...v, parts: undefined } : v]));
+    const lists = (c) => Object.fromEntries(["rounds", "out", "found"].filter((k) => c[k]).map((k) => [k, k === "rounds" ? list(c[k]).filter((r) => r && Array.isArray(r.ids)) : list(c[k])]));
+    const chapters = (x) => list(x).filter((c) => c && typeof c.id === "string" && typeof c.q === "string" && c.vids && Array.isArray(c.parts)).map((c) => ({ ...c, ...lists(c), vids: copies(c.vids) })).map((c) => ({ ...c, parts: c.parts.filter((q) => q && Array.isArray(q.ids)).map((q) => ({ ...q, ids: q.ids.filter((id) => c.vids[id]) })) }));
     return p && typeof p.id === "string" && typeof p.name === "string" ? { ...p, t: p.t || 0, early: list(p.early), chapters: chapters(p.chapters), next: chapters(p.next) } : null;
   }
 
-  const api = { PLANT, FEWEST, LONGEST, GROWING, DONE, WAITING, AWAKE, COLOURS, KEEP_REMOVED, LONG_WAIT, pools, chapterRequest, helps, idsOf, trimmed, write, isPlant, isAwake, growing, shown, leavesOf, ripe, nextVideo, ACTS, joined, whole };
+  const api = { PLANT, FEWEST, LONGEST, GROWING, DONE, WAITING, AWAKE, COLOURS, KEEP_REMOVED, LONG_WAIT, pools, chapterRequest, helps, idsOf, trimmed, write, isPlant, isAwake, growing, shown, leavesOf, ripe, nextVideo, ACTS, joined, settled, whole };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.BYT_CHAPTERS = api;
 })(globalThis);

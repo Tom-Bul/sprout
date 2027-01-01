@@ -1,4 +1,4 @@
-/* global BYT_ACCOUNT, L, SCORE_VERSION, browser, cacheKey, correctionsMemo:writable, forget, libraryItems, log, memoryLoaded, musicByRule, musicChannel, musicShare, store, writeCache */
+/* global BYT_ACCOUNT, BYT_CHAPTERS, L, SCORE_VERSION, browser, cacheKey, correctionsMemo:writable, forget, libraryItems, log, memoryLoaded, musicByRule, musicChannel, musicShare, store, writeCache */
 // Part of the background, loaded right after background.js (one file until
 // 2026-12-26) and sharing what it has: store, log, memoryLoaded.
 //
@@ -313,6 +313,10 @@ async function importBackupData(data, newStart) {
       count(k, "restored");
     } else count(k, "alreadyHere");
   }
+  const isMine = (k) => BYT_CHAPTERS.isPlant(BYT_CHAPTERS.whole(all[k]));
+  const kept = Object.keys(all).filter((k) => k.startsWith("pl:") && isMine(k)).map((k) => out[k] || all[k]);
+  const back = Object.keys(out).filter((k) => k.startsWith("pl:") && !isMine(k)).map((k) => BYT_CHAPTERS.whole(out[k])).filter(Boolean);
+  if (back.length) for (const p of BYT_CHAPTERS.settled(back, kept)) if (`pl:${p.id}` in out) out[`pl:${p.id}`] = p;
   if (Object.keys(out).some((k) => /^(gs|pl):/.test(k))) out.garden = { ...(all.garden || {}), page: true }; // the Garden page has something to show
   if (!newStart) out.backupMainOk = true; // restored: the main backup file may be updated again
   await store.set(out);

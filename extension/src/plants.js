@@ -26,6 +26,23 @@
     return mine;
   }
 
+  // Gone after 30 days, unless you brought it back a moment ago.
+  const forget = (id) => (turn = turn.then(async () => {
+    const key = C.PLANT + id;
+    const p = C.whole((await store.get([key]))[key]);
+    if (p && p.removed && Date.now() - p.removed > C.KEEP_REMOVED) await store.remove(key);
+  }).catch(() => {}));
+  // Two plants with one name that draw from one subject, after a backup came
+  // into a library that had its own: they become one, with every chapter.
+  const join = (id, other) => (turn = turn.then(async () => {
+    const [a, b] = [C.PLANT + id, C.PLANT + other];
+    const all = await store.get([a, b]);
+    const [mine, theirs] = [C.whole(all[a]), C.whole(all[b])];
+    if (!C.isPlant(mine) || !C.isPlant(theirs)) return;
+    await store.set({ [a]: { ...C.joined(mine, theirs), asleep: !!mine.asleep && !!theirs.asleep } });
+    await store.remove(b);
+  }).catch(() => {}));
+
   // Which subject a plant draws from: names change and subjects are joined.
   function subjectOf(p, g) {
     const by = (s) => g.subjects.find((x) => x.id === s);
@@ -44,9 +61,17 @@
   // The next piece of work for Sage, or null: (signal) => done.
   async function next(g, sage) {
     if (g.subjects.length && !g.state.page) await setState({ page: true });
-    const all = await store.get(null);
-    const plants = allPlants(all);
-    for (const p of plants) if (p.removed && Date.now() - p.removed > C.KEEP_REMOVED) await store.remove(C.PLANT + p.id);
+    let plants = allPlants(await store.get(null));
+    const old = plants.filter((p) => p.removed && Date.now() - p.removed > C.KEEP_REMOVED);
+    for (const p of old) await forget(p.id);
+    const twins = [];
+    for (const p of plants.filter(C.isPlant).sort((a, b) => a.t - b.t)) {
+      const s = subjectOf(p, g);
+      const first = s && twins.find((x) => x.s === s && G.sameName(x.p.name, p.name));
+      if (first) await join(first.p.id, p.id);
+      else twins.push({ p, s });
+    }
+    if (old.length || twins.length < plants.filter(C.isPlant).length) plants = allPlants(await store.get(null));
     // Questions that wait come first: someone asked for those.
     for (const p of plants.filter(C.isAwake)) {
       const s = subjectOf(p, g);

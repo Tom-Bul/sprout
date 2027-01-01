@@ -129,3 +129,14 @@ test("plants are drawn apart, and what's there stays as it was", () => {
   assert.strictEqual(after.tips.filter((t) => t.kind === "ring").length, 1);
   assert.ok(G.PLACE);
 });
+test("plants from a backup: three grow at most, each with its own colour", () => {
+  const plant = (id, t, more) => ({ id, name: id, t, colour: C.COLOURS[0], early: [], chapters: [], next: [], ...more });
+  const back = C.settled([plant("d", 9), plant("c", 8), plant("gone", 1, { removed: 5 })], [plant("a", 1), plant("b", 2, { colour: C.COLOURS[1] })]);
+  assert.deepStrictEqual(back.map((p) => [p.id, !!p.asleep]), [["gone", false], ["c", false], ["d", true]]);
+  assert.deepStrictEqual(back.slice(1).map((p) => p.colour), [C.COLOURS[2], C.COLOURS[3]]);
+});
+test("half a chapter never breaks the page", () => {
+  const ch = { id: "c", q: "Q?", vids: { a: null, b: { title: "B", parts: "x" } }, parts: [{ name: "P", ids: ["a", "b"] }], rounds: [null, { t: 1 }, { t: 2, ids: ["b"] }], out: 5, found: {} };
+  const [c] = C.whole({ id: "p", name: "P", chapters: [ch] }).chapters;
+  assert.deepStrictEqual([c.parts[0].ids, c.rounds.length, c.out, c.found, c.vids.b.parts], [["b"], 1, [], [], undefined]);
+});
